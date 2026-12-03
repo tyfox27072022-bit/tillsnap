@@ -1,5 +1,5 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { getRequest } from "@tanstack/react-start/server";
+import { validStripeSignature } from "./stripe-signature";
 import { getSql } from "@/lib/db";
 
 const PRICE_PENCE = 500;
@@ -181,7 +181,7 @@ export async function handleStripeWebhook(request: Request) {
   if (!secret) return new Response("Webhook secret missing", { status: 500 });
   const raw = await request.text();
   const header = request.headers.get("stripe-signature") ?? "";
-  if (!validSignature(raw, header, secret)) return new Response("Bad signature", { status: 400 });
+  if (!validStripeSignature(raw, header, secret)) return new Response("Bad signature", { status: 400 });
 
   let event: { id?: string; type: string; data: { object: Record<string, any> } };
   try {
@@ -243,17 +243,3 @@ export async function handleStripeWebhook(request: Request) {
   }
 }
 
-function validSignature(raw: string, header: string, secret: string) {
-  const parts = header.split(",").map((part) => part.split("="));
-  const timestamp = parts.find((part) => part[0] === "t")?.[1];
-  const signatures = parts.filter((part) => part[0] === "v1").map((part) => part[1] ?? "");
-  if (!timestamp || signatures.length === 0) return false;
-  const signedAt = Number(timestamp);
-  if (!Number.isFinite(signedAt) || Math.abs(Math.floor(Date.now() / 1000) - signedAt) > 300) return false;
-  const expected = createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex");
-  const a = Buffer.from(expected);
-  return signatures.some((sig) => {
-    const b = Buffer.from(sig);
-    return a.length === b.length && timingSafeEqual(a, b);
-  });
-}
