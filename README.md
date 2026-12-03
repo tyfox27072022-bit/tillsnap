@@ -22,12 +22,18 @@ The application Worker remains the backend and serves the app assets. Deploy it 
 npx wrangler deploy
 ```
 
-Before the shop will open, add these runtime variables and redeploy:
+## Production configuration status
+
+- `BETTER_AUTH_SECRET` has been generated and stored directly as a Cloudflare Worker secret. It is not committed to GitHub.
+- `DATABASE_URL` is still required for Better Auth's persistent account/session database on Workers. The existing Durable Object stores till and inventory data, but it is not the Better Auth database.
+- `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` are not configured yet, so paid subscription checkout is not ready.
+
+Before enabling sign-in and paid checkout, add the remaining runtime variables and redeploy:
 
 | Name | Value |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string |
-| `BETTER_AUTH_SECRET` | A long random string |
+| `BETTER_AUTH_SECRET` | Already configured securely in Cloudflare; do not replace unless rotating it |
 | `BETTER_AUTH_URL` | `https://tillsnap.pages.dev` |
 | `VITE_AUTH_ENABLED` | `true` |
 | `STRIPE_SECRET_KEY` | Stripe secret key |
