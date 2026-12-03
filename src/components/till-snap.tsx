@@ -263,15 +263,23 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
   }, [load, shop.role]);
 
   const addToBasket = (p: Product) => {
-    setBasket((lines) => {
-      const i = lines.findIndex((l) => l.barcode === p.barcode);
-      if (i >= 0) {
-        const next = [...lines];
-        next[i] = { ...next[i], qty: next[i].qty + 1 };
-        return next;
-      }
-      return [...lines, { barcode: p.barcode, name: p.name, pricePence: p.pricePence, qty: 1 }];
-    });
+    if (p.stock < 1) {
+      setError(`${p.name} is out of stock.`);
+      setTab("till");
+      return;
+    }
+    const existing = basket.find((line) => line.barcode === p.barcode);
+    if (existing && existing.qty >= p.stock) {
+      setError(`Only ${p.stock} ${p.name} available.`);
+      setTab("till");
+      return;
+    }
+    setError("");
+    if (existing) {
+      setBasket(basket.map((line) => line.barcode === p.barcode ? { ...line, qty: line.qty + 1 } : line));
+    } else {
+      setBasket([...basket, { barcode: p.barcode, name: p.name, pricePence: p.pricePence, qty: 1 }]);
+    }
     setTab("till");
   };
 
@@ -355,6 +363,7 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
               await voidLastSale();
               await load();
             }}
+            canVoid={shop.role === "admin"}
             onError={setError}
           />
         ) : null}
@@ -595,31 +604,62 @@ function ScanPane({
 
 function Shelf({ products, onSell }: { products: Product[]; onSell: (p: Product) => void }) {
   const [q, setQ] = useState("");
-  const rows = products.filter((p) => `${p.name} ${p.barcode}`.toLowerCase().includes(q.toLowerCase()));
+  const [filter, setFilter] = useState("All");
+  const categories = ["All", ...new Set(products.map((p) => p.category).filter(Boolean)), "Low stock", "Out of stock"];
+  const rows = products.filter((p) => {
+    const matchesSearch = `${p.name} ${p.barcode}`.toLowerCase().includes(q.toLowerCase());
+    const matchesFilter =
+      filter === "All" ||
+      (filter === "Low stock" && p.stock > 0 && p.stock <= p.lowStockAt) ||
+      (filter === "Out of stock" && p.stock <= 0) ||
+      (!["All", "Low stock", "Out of stock"].includes(filter) && p.category === filter);
+    return matchesSearch && matchesFilter;
+  });
   return (
     <section className="space-y-3">
+      <div>
+        <h2 className="text-3xl">Shelf</h2>
+        <p className="mt-1 text-sm text-muted">{products.length} products · {products.filter((p) => p.stock <= p.lowStockAt).length} need attention</p>
+      </div>
       <input
+        aria-label="Search products by name or barcode"
         className="w-full rounded-xl border border-line bg-card px-3 py-3"
-        placeholder="Search the shelf"
+        placeholder="Search products or scan a barcode"
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
+      <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Filter products">
+        {categories.map((category) => (
+          <button
+            key={category}
+            type="button"
+            aria-pressed={filter === category}
+            className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold ${filter === category ? "border-ink bg-ink text-paper" : "border-line bg-card"}`}
+            onClick={() => setFilter(category)}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
       {rows.map((p) => (
         <article key={p.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card p-4">
-          <div>
-            <h2 className="text-lg leading-tight">{p.name}</h2>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">{p.category}</p>
+            <h3 className="mt-1 text-lg leading-tight">{p.name}</h3>
             <p className="text-sm text-muted">{p.barcode}</p>
-            <p className={p.stock <= 0 ? "text-danger font-semibold" : "text-moss"}>{p.stock} in stock</p>
+            <p className={p.stock <= 0 ? "font-semibold text-danger" : p.stock <= p.lowStockAt ? "font-semibold text-accent" : "text-moss"}>
+              {p.stock <= 0 ? "Out of stock" : p.stock <= p.lowStockAt ? `Low stock · ${p.stock} left` : `${p.stock} in stock`}
+            </p>
           </div>
-          <div className="text-right">
+          <div className="shrink-0 text-right">
             <p className="text-lg font-semibold">{money(p.pricePence)}</p>
-            <button type="button" className="mt-2 rounded-full bg-ink px-3 py-2 text-sm font-semibold text-paper" onClick={() => onSell(p)}>
-              Till
+            <button type="button" disabled={p.stock <= 0} className="mt-2 rounded-full bg-ink px-3 py-2 text-sm font-semibold text-paper disabled:cursor-not-allowed disabled:opacity-40" onClick={() => onSell(p)}>
+              Add to till
             </button>
           </div>
         </article>
       ))}
-      {rows.length === 0 ? <p className="text-muted">Nothing matches.</p> : null}
+      {rows.length === 0 ? <p className="rounded-xl border border-dashed border-line p-5 text-center text-muted">No products match this search or filter.</p> : null}
     </section>
   );
 }
@@ -630,6 +670,7 @@ function Till({
   setBasket,
   onPaid,
   onVoid,
+  canVoid,
   onError,
 }: {
   products: Product[];
@@ -637,6 +678,7 @@ function Till({
   setBasket: (next: Line[] | ((lines: Line[]) => Line[])) => void;
   onPaid: (method: "cash" | "card") => Promise<void>;
   onVoid: () => Promise<void>;
+  canVoid: boolean;
   onError: (m: string) => void;
 }) {
   const { t } = useI18n();
@@ -662,16 +704,35 @@ function Till({
       onError(`${t.nothing} ${code}.`);
       return;
     }
+    if (product.stock < 1) {
+      onError(`${product.name} is out of stock.`);
+      return;
+    }
     onError("");
-    setBasket((lines) => {
-      const i = lines.findIndex((l) => l.barcode === product.barcode);
-      if (i >= 0) {
-        const next = [...lines];
-        next[i] = { ...next[i], qty: next[i].qty + 1 };
-        return next;
-      }
-      return [...lines, { barcode: product.barcode, name: product.name, pricePence: product.pricePence, qty: 1 }];
-    });
+    const existing = basket.find((line) => line.barcode === product.barcode);
+    if (existing && existing.qty >= product.stock) {
+      onError(`Only ${product.stock} ${product.name} available.`);
+      return;
+    }
+    if (existing) {
+      setBasket(basket.map((line) => line.barcode === product.barcode ? { ...line, qty: line.qty + 1 } : line));
+    } else {
+      setBasket([...basket, { barcode: product.barcode, name: product.name, pricePence: product.pricePence, qty: 1 }]);
+    }
+  };
+
+  const changeQty = (line: Line, delta: number) => {
+    const product = products.find((p) => p.barcode === line.barcode);
+    const available = product?.stock ?? 0;
+    setBasket((lines) =>
+      lines
+        .map((item) =>
+          item.barcode === line.barcode
+            ? { ...item, qty: Math.min(available, Math.max(0, item.qty + delta)) }
+            : item,
+        )
+        .filter((item) => item.qty > 0),
+    );
   };
 
   return (
@@ -702,29 +763,39 @@ function Till({
       <div className="space-y-3">
         <h2 className="text-3xl">{t.basket}</h2>
         {basket.length === 0 ? <p className="text-muted">{t.emptyBasket}</p> : null}
-        {basket.map((l) => (
-          <div key={l.barcode} className="flex items-center justify-between rounded-xl border border-line bg-card px-4 py-4">
-            <div>
-              <p className="text-xl font-semibold">{l.name}</p>
-              <p className="text-muted">
-                {l.qty} × {money(l.pricePence)}
-              </p>
+        {basket.map((l) => {
+          const stock = products.find((p) => p.barcode === l.barcode)?.stock ?? 0;
+          return (
+            <div key={l.barcode} className="rounded-xl border border-line bg-card px-4 py-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-lg font-semibold leading-tight">{l.name}</p>
+                  <p className="mt-1 text-sm text-muted">{money(l.pricePence)} each · {stock} available</p>
+                </div>
+                <p className="shrink-0 text-lg font-semibold">{money(l.pricePence * l.qty)}</p>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <div className="inline-flex items-center rounded-full border border-line">
+                  <button type="button" aria-label={`Remove one ${l.name}`} className="min-h-11 min-w-11 rounded-full text-xl font-semibold disabled:opacity-30" disabled={busy} onClick={() => changeQty(l, -1)}>−</button>
+                  <span className="min-w-8 text-center font-semibold tabular-nums">{l.qty}</span>
+                  <button type="button" aria-label={`Add one ${l.name}`} className="min-h-11 min-w-11 rounded-full text-xl font-semibold disabled:opacity-30" disabled={busy || l.qty >= stock} onClick={() => changeQty(l, 1)}>+</button>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-full border border-line px-4 py-2 text-sm font-semibold"
+                  disabled={busy}
+                  onClick={() => setBasket(basket.filter((x) => x.barcode !== l.barcode))}
+                >
+                  {t.remove}
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-3">
-              <p className="text-xl font-semibold">{money(l.pricePence * l.qty)}</p>
-              <button
-                type="button"
-                className="rounded-full border border-line px-4 py-3 font-semibold"
-                onClick={() => setBasket(basket.filter((x) => x.barcode !== l.barcode))}
-              >
-                {t.remove}
-              </button>
-            </div>
-          </div>
-        ))}
-        <p className="display text-5xl">
-          {t.total} {money(total)}
-        </p>
+          );
+        })}
+        <div className="rounded-xl bg-ink px-4 py-4 text-paper">
+          <p className="text-sm text-paper/70">{basket.reduce((n, line) => n + line.qty, 0)} items</p>
+          <p className="display text-5xl">{t.total} {money(total)}</p>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -755,22 +826,27 @@ function Till({
         >
           {t.cancelSale}
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          className="w-full rounded-full border border-danger px-4 py-3 font-semibold text-danger disabled:opacity-50"
-          onClick={() => {
-            setBusy(true);
-            onVoid()
-              .then(() => setNote(t.voided))
-              .catch((e: Error) => onError(e.message))
-              .finally(() => setBusy(false));
-          }}
-        >
-          {t.voidLast}
-        </button>
+        {canVoid ? (
+          <button
+            type="button"
+            disabled={busy}
+            className="w-full rounded-full border border-danger px-4 py-3 font-semibold text-danger disabled:opacity-50"
+            onClick={() => {
+              setBusy(true);
+              onVoid()
+                .then(() => setNote(t.voided))
+                .catch((e: Error) => onError(e.message))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {t.voidLast}
+          </button>
+        ) : null}
         {note ? <p className="font-semibold text-moss">{note}</p> : null}
         <p className="text-sm text-muted">{t.payNote}</p>
+        <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-relaxed text-muted">
+          Card sales are recorded after you take payment on your separate card terminal. TillSnap does not charge the customer's card.
+        </p>
       </div>
     </section>
   );

@@ -340,6 +340,7 @@ export const voidLastSale = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const m = await assertOpen(context.userId);
     if (!m) throw new Error("Join a shop first.");
+    if (m.role !== "admin") throw new Error("Only the manager can undo a sale.");
     const sql = await getSql();
     const rows = await sql<{ id: number; items: string }>`
       select id, items from sales
