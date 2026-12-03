@@ -606,31 +606,61 @@ function ScanPane({
 
 function Shelf({ products, onSell }: { products: Product[]; onSell: (p: Product) => void }) {
   const [q, setQ] = useState("");
-  const rows = products.filter((p) => `${p.name} ${p.barcode}`.toLowerCase().includes(q.toLowerCase()));
+  const [filter, setFilter] = useState("All");
+  const categories = ["All", ...new Set(products.map((p) => p.category).filter(Boolean)), "Low stock", "Out of stock"];
+  const rows = products.filter((p) => {
+    const matchesSearch = `${p.name} ${p.barcode}`.toLowerCase().includes(q.toLowerCase());
+    const matchesFilter =
+      filter === "All" ||
+      filter === "Low stock" ? (filter === "All" || (p.stock > 0 && p.stock <= p.lowStockAt)) :
+      filter === "Out of stock" ? p.stock <= 0 : p.category === filter;
+    return matchesSearch && matchesFilter;
+  });
   return (
     <section className="space-y-3">
+      <div>
+        <h2 className="text-3xl">Shelf</h2>
+        <p className="mt-1 text-sm text-muted">{products.length} products · {products.filter((p) => p.stock <= p.lowStockAt).length} need attention</p>
+      </div>
       <input
+        aria-label="Search products by name or barcode"
         className="w-full rounded-xl border border-line bg-card px-3 py-3"
-        placeholder="Search the shelf"
+        placeholder="Search products or scan a barcode"
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
+      <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Filter products">
+        {categories.map((category) => (
+          <button
+            key={category}
+            type="button"
+            aria-pressed={filter === category}
+            className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold ${filter === category ? "border-ink bg-ink text-paper" : "border-line bg-card"}`}
+            onClick={() => setFilter(category)}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
       {rows.map((p) => (
         <article key={p.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card p-4">
-          <div>
-            <h2 className="text-lg leading-tight">{p.name}</h2>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">{p.category}</p>
+            <h3 className="mt-1 text-lg leading-tight">{p.name}</h3>
             <p className="text-sm text-muted">{p.barcode}</p>
-            <p className={p.stock <= 0 ? "text-danger font-semibold" : "text-moss"}>{p.stock} in stock</p>
+            <p className={p.stock <= 0 ? "font-semibold text-danger" : p.stock <= p.lowStockAt ? "font-semibold text-accent" : "text-moss"}>
+              {p.stock <= 0 ? "Out of stock" : p.stock <= p.lowStockAt ? `Low stock · ${p.stock} left` : `${p.stock} in stock`}
+            </p>
           </div>
-          <div className="text-right">
+          <div className="shrink-0 text-right">
             <p className="text-lg font-semibold">{money(p.pricePence)}</p>
-            <button type="button" className="mt-2 rounded-full bg-ink px-3 py-2 text-sm font-semibold text-paper" onClick={() => onSell(p)}>
-              Till
+            <button type="button" disabled={p.stock <= 0} className="mt-2 rounded-full bg-ink px-3 py-2 text-sm font-semibold text-paper disabled:cursor-not-allowed disabled:opacity-40" onClick={() => onSell(p)}>
+              Add to till
             </button>
           </div>
         </article>
       ))}
-      {rows.length === 0 ? <p className="text-muted">Nothing matches.</p> : null}
+      {rows.length === 0 ? <p className="rounded-xl border border-dashed border-line p-5 text-center text-muted">No products match this search or filter.</p> : null}
     </section>
   );
 }
