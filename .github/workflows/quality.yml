@@ -23,8 +23,10 @@ jobs:
         run: npm ci
       - name: Type check
         run: npm run typecheck
-      - name: Unit tests
-        run: npm test
+      - name: Portable unit tests
+        run: node --test scripts/migration-plan.test.mjs scripts/sign-out-plan.test.mjs
+      - name: TypeScript unit tests
+        run: node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts
       - name: Lint
         run: npm run lint
       - name: Cloudflare Worker dry run
