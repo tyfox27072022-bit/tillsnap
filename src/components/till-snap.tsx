@@ -18,6 +18,7 @@ import {
   setStock,
   startShopCheckout,
   confirmShopCheckout,
+  startShopBillingPortal,
   voidLastSale,
 } from "@/lib/shop.functions";
 
@@ -64,11 +65,16 @@ function ShopGate() {
   useEffect(() => {
     const sessionId = new URLSearchParams(window.location.search).get("session_id");
     if (!sessionId) {
+      const billingResult = new URLSearchParams(window.location.search).get("billing");
+      if (billingResult === "cancel") setError("Checkout was cancelled. No subscription was started.");
       refresh().catch((e: Error) => setError(e.message));
       return;
     }
     confirmShopCheckout({ data: { sessionId } })
-      .then(() => refresh())
+      .then(async (result) => {
+        if (!result.paid) setError("Stripe is still confirming the payment. Refresh in a moment if your subscription does not appear.");
+        await refresh();
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => {
         window.history.replaceState({}, "", "/");
@@ -117,7 +123,31 @@ function PayButton() {
             });
         }}
       >
-        {busy ? "Opening Stripe…" : "Pay £5 with Stripe"}
+        {busy ? "Opening Stripe…" : "Pay £20 with Stripe"}
+      </button>
+      {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
+function ManageBillingButton() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <div>
+      <button
+        type="button"
+        disabled={busy}
+        className="w-full rounded-full border border-line px-4 py-3 font-semibold disabled:opacity-50"
+        onClick={() => {
+          setBusy(true);
+          setError("");
+          startShopBillingPortal()
+            .then((result) => { window.location.href = result.url; })
+            .catch((e: Error) => { setError(e.message); setBusy(false); });
+        }}
+      >
+        {busy ? "Opening billing…" : "Manage subscription"}
       </button>
       {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
     </div>
@@ -130,7 +160,7 @@ function PaymentWarning({ shop }: { shop: Shop }) {
   return (
     <div className="mx-auto mt-3 max-w-6xl px-4">
       <div className="rounded-xl border border-ink bg-card px-4 py-3">
-        <p className="font-semibold">The £5 payment for {shop.name} was due on {due}.</p>
+        <p className="font-semibold">The £20 payment for {shop.name} was due on {due}.</p>
         <p className="mt-1 text-sm">If it is not paid, this shop loses access in {days}.</p>
         {shop.role === "admin" ? (
           <div className="mt-3">
@@ -149,7 +179,7 @@ function Locked({ shop }: { shop: Shop }) {
     <main className="mx-auto max-w-lg px-5 py-16">
       <p className="display text-4xl">Shop locked</p>
       <p className="mt-3 text-muted">
-        The £5 for {shop.name} was due more than 7 days ago, so the till is closed until it is paid.
+        The £20 for {shop.name} was due more than 7 days ago, so the till is closed until it is paid.
       </p>
       {shop.role === "admin" ? (
         <div className="mt-6">
@@ -352,9 +382,9 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
             products={products}
             basket={basket}
             setBasket={setBasket}
-            onPaid={async (method) => {
+            onPaid={async (method, cashReceivedPence) => {
               await checkout({
-                data: { lines: basket.map((l) => ({ barcode: l.barcode, qty: l.qty })), method },
+                data: { lines: basket.map((l) => ({ barcode: l.barcode, qty: l.qty })), method, cashReceivedPence },
               });
               setBasket([]);
               await load();
@@ -367,7 +397,7 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
             onError={setError}
           />
         ) : null}
-        {tab === "settings" ? <SettingsPane role={shop.role} /> : null}
+        {tab === "settings" ? <SettingsPane role={shop.role} billing={shop.billing} /> : null}
         {tab === "add" && shop.role === "staff" ? (
           <AddProductForm products={products} onChange={load} onError={setError} />
         ) : null}
@@ -676,7 +706,7 @@ function Till({
   products: Product[];
   basket: Line[];
   setBasket: (next: Line[] | ((lines: Line[]) => Line[])) => void;
-  onPaid: (method: "cash" | "card") => Promise<void>;
+  onPaid: (method: "cash" | "card", cashReceivedPence?: number) => Promise<void>;
   onVoid: () => Promise<void>;
   canVoid: boolean;
   onError: (m: string) => void;
@@ -685,13 +715,38 @@ function Till({
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
   const [note, setNote] = useState("");
+  const [method, setMethod] = useState<"cash" | "card" | null>(null);
+  const [cashInput, setCashInput] = useState("");
   const total = basket.reduce((n, l) => n + l.pricePence * l.qty, 0);
-
-  const pay = (method: "cash" | "card") => {
+  const receivedPence = /^\d*(?:\.\d{0,2})?$/.test(cashInput) && cashInput !== ""
+    ? Math.round(Number(cashInput) * 100)
+    : 0;
+  const changePence = receivedPence - total;
+  const appendCash = (key: string) => {
+    setCashInput((current) => {
+      if (key === "clear") return "";
+      if (key === "back") return current.slice(0, -1);
+      if (key === "." && current.includes(".")) return current;
+      if (key === "." && !current) return "0.";
+      const next = current + key;
+      const [pounds, pennies = ""] = next.split(".");
+      if (pennies.length > 2 || pounds.length > 7) return current;
+      return next;
+    });
+  };
+  const pay = (selected: "cash" | "card") => {
+    if (selected === "cash" && receivedPence < total) {
+      onError("The amount received must cover the total.");
+      return;
+    }
     setBusy(true);
     setNote("");
-    onPaid(method)
-      .then(() => setNote(method === "card" ? "Card taken." : "Cash taken."))
+    onPaid(selected, selected === "cash" ? receivedPence : undefined)
+      .then(() => {
+        setNote(selected === "card" ? "Card payment recorded. Make sure it was approved on the terminal." : `Cash sale complete · give ${money(changePence)} change.`);
+        setMethod(null);
+        setCashInput("");
+      })
       .catch((e: Error) => onError(e.message))
       .finally(() => setBusy(false));
   };
@@ -738,7 +793,11 @@ function Till({
   return (
     <section className="grid gap-4 lg:grid-cols-2 lg:items-start">
       <div className="space-y-3">
-        <h2 className="text-3xl">{t.till}</h2>
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-accent">Point of sale</p>
+          <h2 className="display text-4xl">{t.till}</h2>
+          <p className="mt-1 text-sm text-muted">Scan products or enter a barcode to build the customer's basket.</p>
+        </div>
         <BarcodeCam onCode={addCode} onError={onError} label={t.scanBarcode} />
         <form
           className="flex gap-2"
@@ -755,14 +814,15 @@ function Till({
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
           />
-          <button type="submit" className="rounded-full bg-ink px-5 py-4 text-lg font-semibold text-paper">
-            {t.add}
-          </button>
+          <button type="submit" className="rounded-xl bg-ink px-5 py-4 text-lg font-semibold text-paper">{t.add}</button>
         </form>
       </div>
       <div className="space-y-3">
-        <h2 className="text-3xl">{t.basket}</h2>
-        {basket.length === 0 ? <p className="text-muted">{t.emptyBasket}</p> : null}
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-[0.18em] text-accent">Current sale</p>
+          <h2 className="display text-4xl">{t.basket}</h2>
+        </div>
+        {basket.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card p-6 text-center text-muted">{t.emptyBasket}</p> : null}
         {basket.map((l) => {
           const stock = products.find((p) => p.barcode === l.barcode)?.stock ?? 0;
           return (
@@ -772,87 +832,95 @@ function Till({
                   <p className="text-lg font-semibold leading-tight">{l.name}</p>
                   <p className="mt-1 text-sm text-muted">{money(l.pricePence)} each · {stock} available</p>
                 </div>
-                <p className="shrink-0 text-lg font-semibold">{money(l.pricePence * l.qty)}</p>
+                <p className="shrink-0 text-lg font-semibold tabular-nums">{money(l.pricePence * l.qty)}</p>
               </div>
               <div className="mt-3 flex items-center justify-between gap-3">
-                <div className="inline-flex items-center rounded-full border border-line">
-                  <button type="button" aria-label={`Remove one ${l.name}`} className="min-h-11 min-w-11 rounded-full text-xl font-semibold disabled:opacity-30" disabled={busy} onClick={() => changeQty(l, -1)}>−</button>
+                <div className="inline-flex items-center rounded-xl border border-line">
+                  <button type="button" aria-label={`Remove one ${l.name}`} className="min-h-11 min-w-11 rounded-xl text-xl font-semibold disabled:opacity-30" disabled={busy} onClick={() => changeQty(l, -1)}>−</button>
                   <span className="min-w-8 text-center font-semibold tabular-nums">{l.qty}</span>
-                  <button type="button" aria-label={`Add one ${l.name}`} className="min-h-11 min-w-11 rounded-full text-xl font-semibold disabled:opacity-30" disabled={busy || l.qty >= stock} onClick={() => changeQty(l, 1)}>+</button>
+                  <button type="button" aria-label={`Add one ${l.name}`} className="min-h-11 min-w-11 rounded-xl text-xl font-semibold disabled:opacity-30" disabled={busy || l.qty >= stock} onClick={() => changeQty(l, 1)}>+</button>
                 </div>
-                <button
-                  type="button"
-                  className="rounded-full border border-line px-4 py-2 text-sm font-semibold"
-                  disabled={busy}
-                  onClick={() => setBasket(basket.filter((x) => x.barcode !== l.barcode))}
-                >
-                  {t.remove}
-                </button>
+                <button type="button" className="rounded-full border border-line px-4 py-2 text-sm font-semibold" disabled={busy} onClick={() => setBasket(basket.filter((x) => x.barcode !== l.barcode))}>{t.remove}</button>
               </div>
             </div>
           );
         })}
-        <div className="rounded-xl bg-ink px-4 py-4 text-paper">
+        <div className="rounded-2xl bg-ink px-5 py-5 text-paper shadow-sm">
           <p className="text-sm text-paper/70">{basket.reduce((n, line) => n + line.qty, 0)} items</p>
-          <p className="display text-5xl">{t.total} {money(total)}</p>
+          <p className="display text-5xl tabular-nums">{t.total} {money(total)}</p>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={!basket.length || busy}
-            className="rounded-full bg-accent px-4 py-5 text-xl font-semibold text-paper disabled:opacity-50"
-            onClick={() => pay("cash")}
-          >
-            {busy ? t.paying : t.cash}
-          </button>
-          <button
-            type="button"
-            disabled={!basket.length || busy}
-            className="rounded-full bg-ink px-4 py-5 text-xl font-semibold text-paper disabled:opacity-50"
-            onClick={() => pay("card")}
-          >
-            {busy ? t.paying : t.card}
-          </button>
-        </div>
-        <button
-          type="button"
-          disabled={!basket.length || busy}
-          className="w-full rounded-full border border-line px-4 py-3 font-semibold disabled:opacity-50"
-          onClick={() => {
-            setBasket([]);
-            onError("");
-            setNote("");
-          }}
-        >
+        {!method ? (
+          <div className="grid grid-cols-2 gap-3">
+            <button type="button" disabled={!basket.length || busy} className="rounded-xl border-2 border-moss bg-moss px-4 py-5 text-xl font-semibold text-paper disabled:opacity-40" onClick={() => { setMethod("cash"); setCashInput(""); onError(""); }}>
+              Cash
+              <span className="mt-1 block text-sm font-normal text-paper/80">Enter amount received</span>
+            </button>
+            <button type="button" disabled={!basket.length || busy} className="rounded-xl border-2 border-ink bg-ink px-4 py-5 text-xl font-semibold text-paper disabled:opacity-40" onClick={() => { setMethod("card"); onError(""); }}>
+              Card
+              <span className="mt-1 block text-sm font-normal text-paper/80">Use card terminal</span>
+            </button>
+          </div>
+        ) : method === "cash" ? (
+          <div className="space-y-3 rounded-2xl border border-line bg-card p-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xl font-semibold">Cash received</h3>
+              <button type="button" className="text-sm font-semibold text-muted underline" onClick={() => setMethod(null)}>Change method</button>
+            </div>
+            <p className="text-sm text-muted">Sale total: <strong className="text-ink">{money(total)}</strong></p>
+            <div className="rounded-xl bg-paper p-4 text-right">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted">Amount given</p>
+              <p className="display text-4xl tabular-nums">{money(receivedPence)}</p>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {["1","2","3","4","5","6","7","8","9",".","0","back"].map((key) => (
+                <button key={key} type="button" disabled={busy} className="min-h-14 rounded-xl border border-line bg-paper text-xl font-semibold active:bg-line" onClick={() => appendCash(key)}>
+                  {key === "back" ? "⌫" : key}
+                </button>
+              ))}
+              <button type="button" disabled={busy} className="col-span-3 rounded-xl border border-line px-3 py-2 text-sm font-semibold" onClick={() => appendCash("clear")}>Clear amount</button>
+            </div>
+            <div className={changePence >= 0 ? "rounded-xl bg-moss p-4 text-paper" : "rounded-xl bg-paper p-4 text-ink"}>
+              <p className="text-sm opacity-80">{changePence >= 0 ? "Change to give" : "Still owed"}</p>
+              <p className="display text-4xl tabular-nums">{money(Math.abs(changePence))}</p>
+            </div>
+            <button type="button" disabled={busy || receivedPence < total} className="w-full rounded-xl bg-moss px-4 py-4 text-lg font-semibold text-paper disabled:cursor-not-allowed disabled:opacity-40" onClick={() => pay("cash")}>
+              {busy ? "Recording sale…" : `Confirm cash · give ${money(Math.max(0, changePence))} change`}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3 rounded-2xl border border-line bg-card p-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xl font-semibold">Card payment</h3>
+              <button type="button" className="text-sm font-semibold text-muted underline" onClick={() => setMethod(null)}>Change method</button>
+            </div>
+            <p className="text-muted">Take {money(total)} on the shop's separate card terminal. Only continue after the terminal approves the payment.</p>
+            <button type="button" disabled={busy} className="w-full rounded-xl bg-ink px-4 py-4 text-lg font-semibold text-paper disabled:opacity-40" onClick={() => pay("card")}>
+              {busy ? "Recording sale…" : "Card approved · record sale"}
+            </button>
+          </div>
+        )}
+        <button type="button" disabled={!basket.length || busy} className="w-full rounded-xl border border-line px-4 py-3 font-semibold disabled:opacity-50" onClick={() => { setBasket([]); setMethod(null); setCashInput(""); onError(""); setNote(""); }}>
           {t.cancelSale}
         </button>
         {canVoid ? (
-          <button
-            type="button"
-            disabled={busy}
-            className="w-full rounded-full border border-danger px-4 py-3 font-semibold text-danger disabled:opacity-50"
-            onClick={() => {
-              setBusy(true);
-              onVoid()
-                .then(() => setNote(t.voided))
-                .catch((e: Error) => onError(e.message))
-                .finally(() => setBusy(false));
-            }}
-          >
-            {t.voidLast}
-          </button>
+          <button type="button" disabled={busy} className="w-full rounded-xl border border-danger px-4 py-3 font-semibold text-danger disabled:opacity-50" onClick={() => {
+            setBusy(true);
+            onVoid().then(() => setNote(t.voided)).catch((e: Error) => onError(e.message)).finally(() => setBusy(false));
+          }}>{t.voidLast}</button>
         ) : null}
-        {note ? <p className="font-semibold text-moss">{note}</p> : null}
-        <p className="text-sm text-muted">{t.payNote}</p>
-        <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-relaxed text-muted">
-          Card sales are recorded after you take payment on your separate card terminal. TillSnap does not charge the customer's card.
-        </p>
+        {note ? <p className="rounded-xl bg-moss/10 p-3 font-semibold text-moss">{note}</p> : null}
+        <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-relaxed text-muted">Card payments are taken on your separate card terminal. TillSnap records the sale but does not charge the customer's card.</p>
       </div>
     </section>
   );
 }
-
-function SettingsPane({ role }: { role: "admin" | "staff" }) {
+function SettingsPane({
+  role,
+  billing,
+}: {
+  role: "admin" | "staff";
+  billing: Shop["billing"];
+}) {
   const { lang, setLang, t } = useI18n();
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -871,6 +939,19 @@ function SettingsPane({ role }: { role: "admin" | "staff" }) {
   return (
     <section className="mx-auto max-w-lg space-y-4">
       <h2 className="text-3xl">{t.settings}</h2>
+      {role === "admin" ? (
+        <section className="space-y-3 rounded-xl border border-line bg-card p-4">
+          <div>
+            <h3 className="text-xl font-semibold">Shop billing</h3>
+            <p className="mt-1 text-sm text-muted">£20 per shop each month after your 14-day trial. Secure checkout and card details are handled by Stripe.</p>
+            <p className="mt-2 text-sm font-semibold">Status: {billing.status.replaceAll("_", " ")}</p>
+          </div>
+          <PayButton />
+          <ManageBillingButton />
+        </section>
+      ) : (
+        <p className="rounded-xl border border-line bg-card p-4 text-sm text-muted">Subscription billing is managed by your shop manager.</p>
+      )}
       <Link to="/get" className="block rounded-xl border border-line bg-card px-4 py-4 font-semibold">
         Get the app on this phone
       </Link>

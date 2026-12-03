@@ -73,7 +73,7 @@ async function mine(userId: string): Promise<Membership | null> {
 
 async function assertOpen(userId: string) {
   const m = await mine(userId);
-  if (m?.billing.locked) throw new Error("This shop is locked until the manager pays the £5.");
+  if (m?.billing.locked) throw new Error("This shop is locked until the manager pays the £20.");
   return m;
 }
 
@@ -140,7 +140,7 @@ export const joinShop = createServerFn({ method: "POST" })
     `;
     const bill = open[0];
     if (bill && billingOf(bill.billing_status, bill.payment_due_at).locked) {
-      throw new Error("This shop is locked until the manager pays the £5.");
+      throw new Error("This shop is locked until the manager pays the £20.");
     }
     await sql`
       insert into memberships (user_id, shop_id, role)
@@ -298,6 +298,7 @@ export const checkout = createServerFn({ method: "POST" })
         .min(1)
         .max(80),
       method: z.enum(["cash", "card"]).default("cash"),
+      cashReceivedPence: z.number().int().min(0).max(100_000_000).optional(),
     }),
   )
   .handler(async ({ context, data }) => {
@@ -324,6 +325,9 @@ export const checkout = createServerFn({ method: "POST" })
       const price = Number(p.price_pence);
       total += price * line.qty;
       sold.push({ barcode: line.barcode, name: p.name, qty: line.qty, pricePence: price });
+    }
+    if (data.method === "cash" && (data.cashReceivedPence === undefined || data.cashReceivedPence < total)) {
+      throw new Error("Cash received must be at least the sale total.");
     }
     await sql`
       insert into sales (shop_id, user_id, total_pence, items, method)
@@ -417,4 +421,11 @@ export const confirmShopCheckout = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { confirmCheckout } = await import("./billing.server");
     return confirmCheckout(context.userId, data.sessionId);
+  });
+
+export const startShopBillingPortal = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const { createBillingPortalSession } = await import("./billing.server");
+    return createBillingPortalSession(context.userId);
   });

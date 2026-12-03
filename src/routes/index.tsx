@@ -60,7 +60,7 @@ function Landing() {
                 Get the app
               </Link>
               <Link to="/login" className="rounded-full bg-paper px-6 py-3 text-lg font-semibold text-ink">
-                £5 a month
+                £20 a month
               </Link>
             </div>
           </div>
@@ -134,7 +134,7 @@ function Landing() {
         <section className="mt-14 grid items-stretch bg-ink text-paper lg:grid-cols-[0.8fr_1.2fr]">
           <div className="border-b border-paper/20 p-7 sm:p-10 lg:border-r lg:border-b-0">
             <p className="text-sm font-bold tracking-[0.18em] text-accent uppercase">Per shop</p>
-            <p className="display mt-2 text-8xl leading-none">£5</p>
+            <p className="display mt-2 text-8xl leading-none">£20</p>
             <p className="mt-2 text-xl">a month</p>
           </div>
           <div className="flex flex-col justify-between p-7 sm:p-10">
