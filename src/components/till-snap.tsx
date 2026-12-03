@@ -263,9 +263,19 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
   }, [load, shop.role]);
 
   const addToBasket = (p: Product) => {
+    if (p.stock < 1) {
+      setError(`${p.name} is out of stock.`);
+      setTab("till");
+      return;
+    }
+    setError("");
     setBasket((lines) => {
       const i = lines.findIndex((l) => l.barcode === p.barcode);
       if (i >= 0) {
+        if (lines[i].qty >= p.stock) {
+          setError(`Only ${p.stock} ${p.name} available.`);
+          return lines;
+        }
         const next = [...lines];
         next[i] = { ...next[i], qty: next[i].qty + 1 };
         return next;
@@ -355,6 +365,7 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
               await voidLastSale();
               await load();
             }}
+            canVoid={shop.role === "admin"}
             onError={setError}
           />
         ) : null}
@@ -630,6 +641,7 @@ function Till({
   setBasket,
   onPaid,
   onVoid,
+  canVoid,
   onError,
 }: {
   products: Product[];
@@ -637,6 +649,7 @@ function Till({
   setBasket: (next: Line[] | ((lines: Line[]) => Line[])) => void;
   onPaid: (method: "cash" | "card") => Promise<void>;
   onVoid: () => Promise<void>;
+  canVoid: boolean;
   onError: (m: string) => void;
 }) {
   const { t } = useI18n();
@@ -662,16 +675,38 @@ function Till({
       onError(`${t.nothing} ${code}.`);
       return;
     }
+    if (product.stock < 1) {
+      onError(`${product.name} is out of stock.`);
+      return;
+    }
     onError("");
     setBasket((lines) => {
       const i = lines.findIndex((l) => l.barcode === product.barcode);
       if (i >= 0) {
+        if (lines[i].qty >= product.stock) {
+          onError(`Only ${product.stock} ${product.name} available.`);
+          return lines;
+        }
         const next = [...lines];
         next[i] = { ...next[i], qty: next[i].qty + 1 };
         return next;
       }
       return [...lines, { barcode: product.barcode, name: product.name, pricePence: product.pricePence, qty: 1 }];
     });
+  };
+
+  const changeQty = (line: Line, delta: number) => {
+    const product = products.find((p) => p.barcode === line.barcode);
+    const available = product?.stock ?? 0;
+    setBasket((lines) =>
+      lines
+        .map((item) =>
+          item.barcode === line.barcode
+            ? { ...item, qty: Math.min(available, Math.max(0, item.qty + delta)) }
+            : item,
+        )
+        .filter((item) => item.qty > 0),
+    );
   };
 
   return (
@@ -702,29 +737,39 @@ function Till({
       <div className="space-y-3">
         <h2 className="text-3xl">{t.basket}</h2>
         {basket.length === 0 ? <p className="text-muted">{t.emptyBasket}</p> : null}
-        {basket.map((l) => (
-          <div key={l.barcode} className="flex items-center justify-between rounded-xl border border-line bg-card px-4 py-4">
-            <div>
-              <p className="text-xl font-semibold">{l.name}</p>
-              <p className="text-muted">
-                {l.qty} × {money(l.pricePence)}
-              </p>
+        {basket.map((l) => {
+          const stock = products.find((p) => p.barcode === l.barcode)?.stock ?? 0;
+          return (
+            <div key={l.barcode} className="rounded-xl border border-line bg-card px-4 py-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-lg font-semibold leading-tight">{l.name}</p>
+                  <p className="mt-1 text-sm text-muted">{money(l.pricePence)} each · {stock} available</p>
+                </div>
+                <p className="shrink-0 text-lg font-semibold">{money(l.pricePence * l.qty)}</p>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <div className="inline-flex items-center rounded-full border border-line">
+                  <button type="button" aria-label={`Remove one ${l.name}`} className="min-h-11 min-w-11 rounded-full text-xl font-semibold disabled:opacity-30" disabled={busy} onClick={() => changeQty(l, -1)}>−</button>
+                  <span className="min-w-8 text-center font-semibold tabular-nums">{l.qty}</span>
+                  <button type="button" aria-label={`Add one ${l.name}`} className="min-h-11 min-w-11 rounded-full text-xl font-semibold disabled:opacity-30" disabled={busy || l.qty >= stock} onClick={() => changeQty(l, 1)}>+</button>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-full border border-line px-4 py-2 text-sm font-semibold"
+                  disabled={busy}
+                  onClick={() => setBasket(basket.filter((x) => x.barcode !== l.barcode))}
+                >
+                  {t.remove}
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-3">
-              <p className="text-xl font-semibold">{money(l.pricePence * l.qty)}</p>
-              <button
-                type="button"
-                className="rounded-full border border-line px-4 py-3 font-semibold"
-                onClick={() => setBasket(basket.filter((x) => x.barcode !== l.barcode))}
-              >
-                {t.remove}
-              </button>
-            </div>
-          </div>
-        ))}
-        <p className="display text-5xl">
-          {t.total} {money(total)}
-        </p>
+          );
+        })}
+        <div className="rounded-xl bg-ink px-4 py-4 text-paper">
+          <p className="text-sm text-paper/70">{basket.reduce((n, line) => n + line.qty, 0)} items</p>
+          <p className="display text-5xl">{t.total} {money(total)}</p>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -755,22 +800,27 @@ function Till({
         >
           {t.cancelSale}
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          className="w-full rounded-full border border-danger px-4 py-3 font-semibold text-danger disabled:opacity-50"
-          onClick={() => {
-            setBusy(true);
-            onVoid()
-              .then(() => setNote(t.voided))
-              .catch((e: Error) => onError(e.message))
-              .finally(() => setBusy(false));
-          }}
-        >
-          {t.voidLast}
-        </button>
+        {canVoid ? (
+          <button
+            type="button"
+            disabled={busy}
+            className="w-full rounded-full border border-danger px-4 py-3 font-semibold text-danger disabled:opacity-50"
+            onClick={() => {
+              setBusy(true);
+              onVoid()
+                .then(() => setNote(t.voided))
+                .catch((e: Error) => onError(e.message))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {t.voidLast}
+          </button>
+        ) : null}
         {note ? <p className="font-semibold text-moss">{note}</p> : null}
         <p className="text-sm text-muted">{t.payNote}</p>
+        <p className="rounded-lg bg-paper px-3 py-2 text-xs leading-relaxed text-muted">
+          Card sales are recorded after you take payment on your separate card terminal. TillSnap does not charge the customer's card.
+        </p>
       </div>
     </section>
   );
