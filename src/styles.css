@@ -49,3 +49,41 @@
     transition: none !important;
   }
 }
+
+
+@layer base {
+  :focus-visible {
+    outline: 3px solid var(--color-accent);
+    outline-offset: 3px;
+  }
+  input,
+  select,
+  textarea {
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+  input:focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 16%, transparent);
+    outline: none;
+  }
+  button {
+    transition: transform 120ms ease, opacity 120ms ease, background-color 120ms ease;
+  }
+  button:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 24%, white);
+  }
+}
+
+@media (hover: hover) {
+  button:hover:not(:disabled) {
+    filter: brightness(0.96);
+  }
+}
