@@ -1,13 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { authClient, authEnabled } from "@/lib/auth/client";
-import { TEST_MANAGER_EMAIL, TEST_PASSWORD, TEST_STAFF_EMAIL, prepareTestAccounts } from "@/lib/seed-test-account";
-import { signInTestAccount } from "@/lib/test-session";
 
-export const Route = createFileRoute("/login")({
-  loader: () => prepareTestAccounts(),
-  component: Login,
-});
+export const Route = createFileRoute("/login")({ component: Login });
 
 function Login() {
   const navigate = useNavigate();
@@ -27,31 +22,17 @@ function Login() {
         const res = await authClient.signUp.email({ email, password, name: name || email });
         if (res.error) throw new Error(res.error.message || "Could not create the account");
       } else {
-        const test = await signInTestAccount({ data: { email, password } });
-        if (!test.ok) {
-          const res = await authClient.signIn.email({ email, password });
-          if (res.error) {
-            const message = res.error.message || "Could not sign in";
-            if (/invalid origin/i.test(message)) {
-              throw new Error("This site address is not allowed to sign in yet. Redeploy, then try again.");
-            }
-            throw new Error("That email or password is not right. New here? Tap Need an account.");
+        const res = await authClient.signIn.email({ email, password });
+        if (res.error) {
+          const message = res.error.message || "Could not sign in";
+          if (/invalid origin/i.test(message)) {
+            throw new Error("This site address is not allowed to sign in yet. Redeploy, then try again.");
           }
+          throw new Error("That email or password is not right. New here? Tap Need an account.");
         }
       }
       await navigate({ to: "/" });
     } catch (err) {
-      if (mode === "in") {
-        try {
-          const test = await signInTestAccount({ data: { email, password } });
-          if (test.ok) {
-            await navigate({ to: "/" });
-            return;
-          }
-        } catch {
-          /* the shop database rejected the test sign-in too */
-        }
-      }
       setError(err instanceof Error ? err.message : "Sign-in failed");
     } finally {
       setBusy(false);
@@ -65,16 +46,6 @@ function Login() {
         TillSnap
       </Link>
       <p className="mt-2 text-muted">Managers and staff use the same sign-in. You pick your role after.</p>
-      <div className="mt-4 rounded-xl border border-line bg-card p-4 text-sm">
-        <p className="font-semibold">Test accounts</p>
-        <p className="mt-2">
-          Manager: {TEST_MANAGER_EMAIL}
-          <br />
-          Staff: {TEST_STAFF_EMAIL}
-          <br />
-          Password: {TEST_PASSWORD}
-        </p>
-      </div>
       <Link to="/get" className="mt-3 text-sm font-semibold text-accent">
         Get the app on this phone
       </Link>
