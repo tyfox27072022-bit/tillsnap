@@ -268,20 +268,18 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
       setTab("till");
       return;
     }
+    const existing = basket.find((line) => line.barcode === p.barcode);
+    if (existing && existing.qty >= p.stock) {
+      setError(`Only ${p.stock} ${p.name} available.`);
+      setTab("till");
+      return;
+    }
     setError("");
-    setBasket((lines) => {
-      const i = lines.findIndex((l) => l.barcode === p.barcode);
-      if (i >= 0) {
-        if (lines[i].qty >= p.stock) {
-          setError(`Only ${p.stock} ${p.name} available.`);
-          return lines;
-        }
-        const next = [...lines];
-        next[i] = { ...next[i], qty: next[i].qty + 1 };
-        return next;
-      }
-      return [...lines, { barcode: p.barcode, name: p.name, pricePence: p.pricePence, qty: 1 }];
-    });
+    if (existing) {
+      setBasket(basket.map((line) => line.barcode === p.barcode ? { ...line, qty: line.qty + 1 } : line));
+    } else {
+      setBasket([...basket, { barcode: p.barcode, name: p.name, pricePence: p.pricePence, qty: 1 }]);
+    }
     setTab("till");
   };
 
@@ -612,8 +610,9 @@ function Shelf({ products, onSell }: { products: Product[]; onSell: (p: Product)
     const matchesSearch = `${p.name} ${p.barcode}`.toLowerCase().includes(q.toLowerCase());
     const matchesFilter =
       filter === "All" ||
-      filter === "Low stock" ? (filter === "All" || (p.stock > 0 && p.stock <= p.lowStockAt)) :
-      filter === "Out of stock" ? p.stock <= 0 : p.category === filter;
+      (filter === "Low stock" && p.stock > 0 && p.stock <= p.lowStockAt) ||
+      (filter === "Out of stock" && p.stock <= 0) ||
+      (!["All", "Low stock", "Out of stock"].includes(filter) && p.category === filter);
     return matchesSearch && matchesFilter;
   });
   return (
@@ -710,19 +709,16 @@ function Till({
       return;
     }
     onError("");
-    setBasket((lines) => {
-      const i = lines.findIndex((l) => l.barcode === product.barcode);
-      if (i >= 0) {
-        if (lines[i].qty >= product.stock) {
-          onError(`Only ${product.stock} ${product.name} available.`);
-          return lines;
-        }
-        const next = [...lines];
-        next[i] = { ...next[i], qty: next[i].qty + 1 };
-        return next;
-      }
-      return [...lines, { barcode: product.barcode, name: product.name, pricePence: product.pricePence, qty: 1 }];
-    });
+    const existing = basket.find((line) => line.barcode === product.barcode);
+    if (existing && existing.qty >= product.stock) {
+      onError(`Only ${product.stock} ${product.name} available.`);
+      return;
+    }
+    if (existing) {
+      setBasket(basket.map((line) => line.barcode === product.barcode ? { ...line, qty: line.qty + 1 } : line));
+    } else {
+      setBasket([...basket, { barcode: product.barcode, name: product.name, pricePence: product.pricePence, qty: 1 }]);
+    }
   };
 
   const changeQty = (line: Line, delta: number) => {
