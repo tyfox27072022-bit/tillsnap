@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ScanBarcode, Bell, ShoppingBag } from "lucide-react";
 import { RedirectToSignIn, SignedIn, SignedOut } from "@/lib/auth/gates";
