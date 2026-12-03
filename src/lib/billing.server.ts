@@ -2,7 +2,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import { validStripeSignature } from "./stripe-signature";
 import { getSql } from "@/lib/db";
 
-const PRICE_PENCE = 500;
+const PRICE_PENCE = 2000;
 
 function stripeKey() {
   const key = process.env.STRIPE_SECRET_KEY?.trim();
@@ -142,7 +142,7 @@ export async function createBillingPortalSession(userId: string) {
   `;
   const shop = rows[0];
   if (!shop || shop.role !== "admin") throw new Error("Only the shop manager can manage billing.");
-  if (!shop.stripe_customer_id) throw new Error("No Stripe billing profile yet. Start the £5 monthly subscription first.");
+  if (!shop.stripe_customer_id) throw new Error("No Stripe billing profile yet. Start the £20 monthly subscription first.");
   const origin = new URL(getRequest().url).origin;
   const params = new URLSearchParams();
   params.set("customer", shop.stripe_customer_id);
