@@ -26,10 +26,7 @@ function Landing() {
     <div>
       <header className="bg-ink text-paper">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
-          <p className="display flex items-center gap-2 text-2xl">
-            <span className="mark" aria-hidden />
-            TillSnap
-          </p>
+          <img src="/logo.svg" alt="TillSnap" className="h-11 w-auto" />
           <nav className="flex items-center gap-2">
             <Link to="/get" className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-paper">
               Get the app

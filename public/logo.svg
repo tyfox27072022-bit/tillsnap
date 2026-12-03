@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 92" role="img" aria-labelledby="title">
+<title id="title">TillSnap</title>
+<g transform="translate(4 8)">
+  <rect x="2" y="18" width="66" height="62" rx="12" fill="#0b2430"/>
+  <path d="M18 18V9a8 8 0 0 1 8-8h18a8 8 0 0 1 8 8v9" fill="none" stroke="#00c99a" stroke-width="7" stroke-linecap="round"/>
+  <rect x="12" y="30" width="46" height="23" rx="5" fill="#fff"/>
+  <path d="m22 41 7 7 17-18" fill="none" stroke="#00b98b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#00c99a"><circle cx="19" cy="64" r="3"/><circle cx="35" cy="64" r="3"/><circle cx="51" cy="64" r="3"/></g>
+  <path d="M1 82c19 8 49 8 69-3" fill="none" stroke="#00c99a" stroke-width="5" stroke-linecap="round"/>
+</g>
+<text x="88" y="64" font-family="Arial,Helvetica,sans-serif" font-size="52" font-weight="800" letter-spacing="-2" fill="#ffffff">Till<tspan fill="#00c99a">Snap</tspan></text>
+</svg>

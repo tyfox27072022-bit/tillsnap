@@ -1,6 +1,6 @@
 # TillSnap
 
-Corner-shop till. £5 a month per shop after a 14-day trial.
+Corner-shop till. £20 per shop per month after a 14-day free trial.
 
 ## Public address
 
@@ -16,20 +16,21 @@ Cloudflare Pages build output directory: `dist-pages`. The `TILLSNAP_APP` servic
 
 ## Payments
 
-TillSnap uses Stripe-hosted Checkout for a **£5 GBP recurring monthly subscription per shop**. Shop managers start checkout from Settings or the payment warning. Stripe hosts the card form; the app never handles card numbers.
+TillSnap uses Stripe-hosted Checkout for a **£20 GBP recurring monthly subscription per shop**. Shop managers start checkout from Settings or the payment warning. Stripe hosts the card form; the app never handles card numbers.
 
-The Worker needs these Cloudflare secrets:
+The Worker needs these Cloudflare secrets before live subscription checkout can work:
 
 | Secret | Purpose |
 | --- | --- |
 | `STRIPE_SECRET_KEY` | Stripe server-side API access |
 | `STRIPE_WEBHOOK_SECRET` | Verify signed Stripe events |
+| `STRIPE_PORTAL_CONFIGURATION_ID` | TillSnap-specific customer billing portal configuration |
 
 Optional Worker variable:
 
 | Variable | Purpose |
 | --- | --- |
-| `STRIPE_PRICE_ID` | Existing active GBP 500p/month recurring Price. If omitted, Checkout uses the same £20/month recurring inline price data. |
+| `STRIPE_PRICE_ID` | Existing active GBP 2000p/month recurring Price. If omitted, Checkout uses the £20/month recurring inline price data. |
 
 Configure a Stripe webhook endpoint at:
 
@@ -58,7 +59,8 @@ npx wrangler deploy
 
 ## Production configuration status
 
-- `BETTER_AUTH_SECRET` is already stored securely as a Cloudflare Worker secret.
+- `BETTER_AUTH_SECRET`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_PORTAL_CONFIGURATION_ID` are stored securely as Cloudflare Worker secrets.
+- `STRIPE_SECRET_KEY` is still required for live Checkout and Customer Portal API calls; add it as a Worker secret before accepting subscriptions.
 - TillSnap's app data and auth database are backed by its Cloudflare Durable Object/PGlite setup; a separate `DATABASE_URL` is optional, not a prerequisite for this Stripe flow.
 - Stripe checkout code and webhook endpoint are implemented, but the Stripe API and webhook secrets must be configured in Cloudflare before a customer can complete a real payment.
 
