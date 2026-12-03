@@ -4,8 +4,8 @@
   --color-paper: #f4f8f7;
   --color-ink: #0b2430;
   --color-card: #ffffff;
-  --color-accent: #00a982;
-  --color-moss: #087f69;
+  --color-accent: #087f69;
+  --color-moss: #146c58;
   --color-line: #dce8e5;
   --color-muted: #5e716d;
   --color-danger: #8f2d2d;
@@ -38,7 +38,7 @@
   display: inline-block;
   width: 1.35rem;
   height: 1.35rem;
-  background: #00a982;
+  background: #087f69;
   clip-path: polygon(0 18%, 38% 18%, 100% 50%, 38% 82%, 0 82%, 0 18%);
   box-shadow: inset 4px 0 0 #0b2430;
 }
