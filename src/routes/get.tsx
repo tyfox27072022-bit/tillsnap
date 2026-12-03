@@ -58,7 +58,7 @@ function GetApp() {
       <p className="text-sm font-semibold tracking-wide text-accent uppercase">On your phone</p>
       <h1 className="display mt-2 text-5xl leading-none">Get the app.</h1>
       <p className="mt-3 max-w-lg text-lg text-muted">
-        TillSnap lives on the home screen. Same shop, same prices, no App Store. The £5 a month is the shop, not the download.
+        TillSnap lives on the home screen. Same shop, same prices, no App Store. The £20 a month is the shop, not the download.
       </p>
 
       {installed || done ? (
