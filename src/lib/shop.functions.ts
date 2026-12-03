@@ -73,7 +73,7 @@ async function mine(userId: string): Promise<Membership | null> {
 
 async function assertOpen(userId: string) {
   const m = await mine(userId);
-  if (m?.billing.locked) throw new Error("This shop is locked until the manager pays the £5.");
+  if (m?.billing.locked) throw new Error("This shop is locked until the manager pays the £20.");
   return m;
 }
 
@@ -140,7 +140,7 @@ export const joinShop = createServerFn({ method: "POST" })
     `;
     const bill = open[0];
     if (bill && billingOf(bill.billing_status, bill.payment_due_at).locked) {
-      throw new Error("This shop is locked until the manager pays the £5.");
+      throw new Error("This shop is locked until the manager pays the £20.");
     }
     await sql`
       insert into memberships (user_id, shop_id, role)
