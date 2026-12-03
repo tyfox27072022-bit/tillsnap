@@ -71,6 +71,11 @@ create table if not exists sales (
   method text not null default 'cash',
   voided integer not null default 0
 );
+create table if not exists stripe_events (
+  id text primary key,
+  event_type text not null,
+  created_at text not null default (datetime('now'))
+);
 `;
 
 const STARTER = [
