@@ -418,3 +418,10 @@ export const confirmShopCheckout = createServerFn({ method: "POST" })
     const { confirmCheckout } = await import("./billing.server");
     return confirmCheckout(context.userId, data.sessionId);
   });
+
+export const startShopBillingPortal = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const { createBillingPortalSession } = await import("./billing.server");
+    return createBillingPortalSession(context.userId);
+  });
