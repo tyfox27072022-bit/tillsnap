@@ -382,9 +382,9 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
             products={products}
             basket={basket}
             setBasket={setBasket}
-            onPaid={async (method) => {
+            onPaid={async (method, cashReceivedPence) => {
               await checkout({
-                data: { lines: basket.map((l) => ({ barcode: l.barcode, qty: l.qty })), method },
+                data: { lines: basket.map((l) => ({ barcode: l.barcode, qty: l.qty })), method, cashReceivedPence },
               });
               setBasket([]);
               await load();
