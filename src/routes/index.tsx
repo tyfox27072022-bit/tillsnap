@@ -54,7 +54,7 @@ function Landing() {
               the shelf.
             </h1>
             <p className="mt-6 max-w-md text-lg text-paper/75">
-              Staff scan a barcode, see the price, and take the sale. You see stock, and you hear about it the moment something runs out.
+              Staff scan a barcode, see the price, and record each sale. Stock updates automatically, and managers see low-stock and out-of-stock alerts.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link to="/get" className="rounded-full bg-accent px-6 py-3 text-lg font-semibold text-paper">
@@ -113,6 +113,7 @@ function Landing() {
               <li className="border-l-4 border-accent pl-3">Manager desk for prices, stock, and the staff join code</li>
               <li className="border-l-4 border-moss pl-3">Staff stay on the phone. No extra kit</li>
               <li className="border-l-4 border-ink pl-3">Works on a tablet at the counter</li>
+              <li className="border-l-4 border-accent pl-3">Card payments are taken on your existing terminal and recorded in TillSnap</li>
             </ul>
           </div>
         </section>
@@ -141,8 +142,8 @@ function Landing() {
             <ul className="space-y-3 text-lg">
               <li>Unlimited products and barcodes</li>
               <li>Manager plus staff on their own phones</li>
-              <li>Shelf counts, prices, and the cash till</li>
-              <li>Out-of-stock alerts on the manager desk</li>
+              <li>Barcode scanning, baskets, and stock tracking</li>
+              <li>Cash and card-sale records, with manager alerts</li>
             </ul>
             <Link to="/login" className="mt-8 inline-flex w-fit rounded-full bg-accent px-6 py-3 text-lg font-semibold text-paper">
               Open your shop
