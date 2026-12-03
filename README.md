@@ -29,7 +29,7 @@ Optional Worker variable:
 
 | Variable | Purpose |
 | --- | --- |
-| `STRIPE_PRICE_ID` | Existing active GBP 500p/month recurring Price. If omitted, Checkout uses the same £5/month recurring inline price data. |
+| `STRIPE_PRICE_ID` | Existing active GBP 500p/month recurring Price. If omitted, Checkout uses the same £20/month recurring inline price data. |
 
 Configure a Stripe webhook endpoint at:
 
@@ -62,4 +62,4 @@ npx wrangler deploy
 - TillSnap's app data and auth database are backed by its Cloudflare Durable Object/PGlite setup; a separate `DATABASE_URL` is optional, not a prerequisite for this Stripe flow.
 - Stripe checkout code and webhook endpoint are implemented, but the Stripe API and webhook secrets must be configured in Cloudflare before a customer can complete a real payment.
 
-The card button inside the till records a card sale already taken on the shop's separate card terminal; it does not charge a shopper's card. The £5 monthly subscription is a separate Stripe-hosted payment.
+The card button inside the till records a card sale already taken on the shop's separate card terminal; it does not charge a shopper's card. The £20 monthly subscription is a separate Stripe-hosted payment.
