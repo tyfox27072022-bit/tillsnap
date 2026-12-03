@@ -18,6 +18,7 @@ import {
   setStock,
   startShopCheckout,
   confirmShopCheckout,
+  startShopBillingPortal,
   voidLastSale,
 } from "@/lib/shop.functions";
 
@@ -64,11 +65,16 @@ function ShopGate() {
   useEffect(() => {
     const sessionId = new URLSearchParams(window.location.search).get("session_id");
     if (!sessionId) {
+      const billingResult = new URLSearchParams(window.location.search).get("billing");
+      if (billingResult === "cancel") setError("Checkout was cancelled. No subscription was started.");
       refresh().catch((e: Error) => setError(e.message));
       return;
     }
     confirmShopCheckout({ data: { sessionId } })
-      .then(() => refresh())
+      .then(async (result) => {
+        if (!result.paid) setError("Stripe is still confirming the payment. Refresh in a moment if your subscription does not appear.");
+        await refresh();
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => {
         window.history.replaceState({}, "", "/");
@@ -118,6 +124,30 @@ function PayButton() {
         }}
       >
         {busy ? "Opening Stripe…" : "Pay £5 with Stripe"}
+      </button>
+      {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
+function ManageBillingButton() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <div>
+      <button
+        type="button"
+        disabled={busy}
+        className="w-full rounded-full border border-line px-4 py-3 font-semibold disabled:opacity-50"
+        onClick={() => {
+          setBusy(true);
+          setError("");
+          startShopBillingPortal()
+            .then((result) => { window.location.href = result.url; })
+            .catch((e: Error) => { setError(e.message); setBusy(false); });
+        }}
+      >
+        {busy ? "Opening billing…" : "Manage subscription"}
       </button>
       {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
     </div>
@@ -367,7 +397,7 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
             onError={setError}
           />
         ) : null}
-        {tab === "settings" ? <SettingsPane role={shop.role} /> : null}
+        {tab === "settings" ? <SettingsPane role={shop.role} billing={shop.billing} /> : null}
         {tab === "add" && shop.role === "staff" ? (
           <AddProductForm products={products} onChange={load} onError={setError} />
         ) : null}
@@ -852,7 +882,13 @@ function Till({
   );
 }
 
-function SettingsPane({ role }: { role: "admin" | "staff" }) {
+function SettingsPane({
+  role,
+  billing,
+}: {
+  role: "admin" | "staff";
+  billing: Shop["billing"];
+}) {
   const { lang, setLang, t } = useI18n();
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -871,6 +907,19 @@ function SettingsPane({ role }: { role: "admin" | "staff" }) {
   return (
     <section className="mx-auto max-w-lg space-y-4">
       <h2 className="text-3xl">{t.settings}</h2>
+      {role === "admin" ? (
+        <section className="space-y-3 rounded-xl border border-line bg-card p-4">
+          <div>
+            <h3 className="text-xl font-semibold">Shop billing</h3>
+            <p className="mt-1 text-sm text-muted">£5 per shop each month after your 14-day trial. Secure checkout and card details are handled by Stripe.</p>
+            <p className="mt-2 text-sm font-semibold">Status: {billing.status.replaceAll("_", " ")}</p>
+          </div>
+          <PayButton />
+          <ManageBillingButton />
+        </section>
+      ) : (
+        <p className="rounded-xl border border-line bg-card p-4 text-sm text-muted">Subscription billing is managed by your shop manager.</p>
+      )}
       <Link to="/get" className="block rounded-xl border border-line bg-card px-4 py-4 font-semibold">
         Get the app on this phone
       </Link>
