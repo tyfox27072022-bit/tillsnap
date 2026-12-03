@@ -147,6 +147,8 @@ export async function createBillingPortalSession(userId: string) {
   const params = new URLSearchParams();
   params.set("customer", shop.stripe_customer_id);
   params.set("return_url", `${origin}/?billing=returned`);
+  const portalConfiguration = process.env.STRIPE_PORTAL_CONFIGURATION_ID?.trim();
+  if (portalConfiguration) params.set("configuration", portalConfiguration);
   const portal = await stripe("/billing_portal/sessions", params);
   return { url: String(portal.url) };
 }
