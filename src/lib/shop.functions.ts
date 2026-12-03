@@ -298,6 +298,7 @@ export const checkout = createServerFn({ method: "POST" })
         .min(1)
         .max(80),
       method: z.enum(["cash", "card"]).default("cash"),
+      cashReceivedPence: z.number().int().min(0).max(100_000_000).optional(),
     }),
   )
   .handler(async ({ context, data }) => {
@@ -324,6 +325,9 @@ export const checkout = createServerFn({ method: "POST" })
       const price = Number(p.price_pence);
       total += price * line.qty;
       sold.push({ barcode: line.barcode, name: p.name, qty: line.qty, pricePence: price });
+    }
+    if (data.method === "cash" && (data.cashReceivedPence === undefined || data.cashReceivedPence < total)) {
+      throw new Error("Cash received must be at least the sale total.");
     }
     await sql`
       insert into sales (shop_id, user_id, total_pence, items, method)
