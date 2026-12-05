@@ -227,11 +227,9 @@ async function migrateNeon(pool: import("pg").Pool): Promise<void> {
  */
 export function getSql(): Promise<Sql> {
   if (onCloudflareWorkers() && !currentDatabaseUrl()) {
-    sqlPromise ??= createStoreSql().catch((err) => {
-      sqlPromise = null;
-      throw err;
-    });
-    return sqlPromise;
+    // Durable Object stubs are request-context I/O objects in Workers.
+    // Never cache the SQL adapter (or its stub) across incoming requests.
+    return createStoreSql();
   }
   sqlPromise ??= createSql().catch((err) => {
     sqlPromise = null; // don't memoize failures — let the next call retry
@@ -251,9 +249,11 @@ function createStoreSql(): Promise<Sql> {
   if (!binding) {
     return Promise.reject(new Error("The live shop store is not connected yet. Redeploy TillSnap."));
   }
-  const stub = binding.get(binding.idFromName("tillsnap"));
+  // Resolve the stub inside each query. A stub created by one request
+  // handler cannot be used by a later request handler in the same Worker isolate.
   return Promise.resolve(
     toSql(async <T>(text: string, params: unknown[]) => {
+      const stub = binding.get(binding.idFromName("tillsnap"));
       const res = await stub.fetch("https://store/sql", {
         method: "POST",
         body: JSON.stringify({ text, params }),
