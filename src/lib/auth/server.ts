@@ -190,7 +190,7 @@ const grokOAuthPlugin =
 const onWorkers =
   typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
 
-let authInstance: ReturnType<typeof betterAuth> | undefined;
+let authInstance: any;
 
 /** Resolve the request-bound Cloudflare D1 binding after the Worker wrapper has
  * installed its env object. The same isolate reuses the Better Auth instance. */
