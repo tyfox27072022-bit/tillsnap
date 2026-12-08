@@ -33,7 +33,7 @@ import { betterAuth } from "better-auth";
 import { bearer, genericOAuth } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { getCookie } from "@tanstack/react-start/server";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { ensureDbReady, getPglite } from "../db";
 import { emailAndPasswordEnabled } from "./email-password";
@@ -167,46 +167,6 @@ const grokOAuthPlugin =
     })
   : null;
 
-function createD1RateLimitStorage(database: any) {
-  let cleanupCounter = 0;
-  return {
-    consume: async (key: string, rule: { window: number; max: number }) => {
-      const windowSeconds = Math.max(1, Math.ceil(rule.window));
-      const windowMs = windowSeconds * 1000;
-      const currentTime = Date.now();
-      const windowStart = Math.floor(currentTime / windowMs) * windowMs;
-      // Better Auth keys can contain client IPs. Store only a one-way hash.
-      const keyHash = createHash("sha256").update(key).digest("hex");
-      const row = await database.prepare(`
-        INSERT INTO better_auth_rate_limits (key_hash, window_seconds, window_start, hits)
-        VALUES (?, ?, ?, 1)
-        ON CONFLICT(key_hash, window_seconds) DO UPDATE SET
-          hits = CASE
-            WHEN better_auth_rate_limits.window_start <= ? THEN 1
-            ELSE better_auth_rate_limits.hits + 1
-          END,
-          window_start = CASE
-            WHEN better_auth_rate_limits.window_start <= ? THEN excluded.window_start
-            ELSE better_auth_rate_limits.window_start
-          END
-        RETURNING hits, window_start
-      `).bind(keyHash, windowSeconds, windowStart, currentTime - windowMs, currentTime - windowMs).first();
-      const hits = Number(row?.hits ?? 0);
-      const activeWindowStart = Number(row?.window_start ?? windowStart);
-      if (++cleanupCounter % 1000 === 0) {
-        await database.prepare("DELETE FROM better_auth_rate_limits WHERE window_start < ?")
-          .bind(currentTime - 86_400_000).run();
-      }
-      return {
-        allowed: hits <= rule.max,
-        retryAfter: hits > rule.max
-          ? Math.max(1, Math.ceil((activeWindowStart + windowMs - currentTime) / 1000))
-          : null,
-      };
-    },
-  };
-}
-
 let authInstance: any;
 
 /** Resolve the request-bound Cloudflare D1 binding after the Worker wrapper has
@@ -216,7 +176,6 @@ export function getAuth() {
     __TILLSNAP_ENV?: { TILLSNAP_AUTH_DB?: unknown };
   }).__TILLSNAP_ENV;
   const d1Database = workerEnv?.TILLSNAP_AUTH_DB;
-  const d1RateLimitStorage = d1Database ? createD1RateLimitStorage(d1Database as any) : undefined;
   if (onWorkers && !databaseUrl && !d1Database) {
     throw new Error("TillSnap auth database is not connected. Bind TILLSNAP_AUTH_DB and redeploy.");
   }
@@ -281,6 +240,8 @@ export function getAuth() {
   // `http://localhost`, so local dev still works.)
   rateLimit: {
     enabled: true,
+    storage: "database",
+    modelName: "rateLimit",
     window: 60,
     max: 50,
     customRules: {
@@ -288,7 +249,6 @@ export function getAuth() {
       "/sign-up/email": { window: 3600, max: 3 },
       "/two-factor/*": { window: 60, max: 5 },
     },
-    ...(d1RateLimitStorage ? { customStorage: d1RateLimitStorage } : {}),
   },
 
   advanced: {
