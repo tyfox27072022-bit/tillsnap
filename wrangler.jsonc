@@ -13,7 +13,8 @@
     {
       "binding": "TILLSNAP_AUTH_DB",
       "database_name": "tillsnap-auth",
-      "database_id": "ed65ccb9-c3db-4c13-a7e9-b30f1ded81fc"
+      "database_id": "ed65ccb9-c3db-4c13-a7e9-b30f1ded81fc",
+      "migrations_dir": "./migrations/auth"
     }
   ],
   "durable_objects": {
