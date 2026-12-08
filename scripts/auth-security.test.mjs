@@ -14,6 +14,8 @@ test("TillSnap production auth uses explicit origins and bounded credentials", a
   assert.match(source, /"\/sign-in\/email": \{ window: 60, max: 5 \}/);
   assert.match(source, /"\/sign-up\/email": \{ window: 3600, max: 3 \}/);
   assert.match(source, /minPasswordLength: 12, maxPasswordLength: 128/);
+  assert.match(source, /customStorage: d1RateLimitStorage/);
+  assert.match(source, /better_auth_rate_limits/);
   assert.match(source, /!onWorkers \? PREVIEW_CLIENT_SECRET : undefined/);
   assert.match(login, /minLength=\{mode === "up" \? 12 : 8\}/);
 });
