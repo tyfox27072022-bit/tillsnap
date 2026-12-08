@@ -77,9 +77,8 @@ const onWorkers =
 
 const authDisabled = env("VITE_AUTH_ENABLED") === "false";
 
-// Broker federation creds: the deployer injects a per-app client when deployed;
-// otherwise fall back to the shared live-preview client, which the broker accepts
-// for any `*.grok-sandbox.com` callback (see `./preview`).
+// Broker federation credentials are app-specific in production. The shared
+// preview client is only used by the isolated development preview.
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
 // The shared preview OAuth client is deliberately preview-only. Production
 // must use its own broker client credentials; email/password remains available
@@ -91,12 +90,9 @@ const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? (!onWorkers ? PREVIEW
 export const authConfigured =
   !authDisabled && (emailAndPasswordEnabled || Boolean(grokClientId && grokClientSecret));
 
-// This app's own Better Auth origin. When deployed the deployer injects the
-// public URL. In the sandbox live preview there's no fixed URL (each preview gets
-// a dynamic `*.grok-sandbox.com` host), so we hand Better Auth a dynamic baseURL:
-// it derives the origin per-request from the (proxied) host, validated against the
-// preview allowlist, which makes the OAuth `redirect_uri` the concrete preview URL
-// the broker's preview client accepts.
+// Production uses the exact public Pages origin unless an explicit custom
+// BETTER_AUTH_URL is configured. Only the isolated development preview needs a
+// dynamic host because each preview gets a different `*.grok-sandbox.com` URL.
 const explicitBaseURL = env("BETTER_AUTH_URL");
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
@@ -200,9 +196,8 @@ export function getAuth() {
     (onWorkers ? "tillsnap-set-BETTER_AUTH_SECRET" : previewAuthSecret()),
   database,
 
-  // CSRF / origin check for credentialed auth POSTs (email sign-up/sign-in, …).
-  // See `trustedOrigins` construction above — must cover live preview hosts AND
-  // local loopback variants, or clients get "Invalid origin".
+  // CSRF / origin validation for credentialed auth POSTs. Production accepts
+  // only the exact Pages origin (or an explicit BETTER_AUTH_URL override).
   trustedOrigins,
 
   // Encrypt broker-issued OAuth tokens at rest, and treat the broker's upstreams
