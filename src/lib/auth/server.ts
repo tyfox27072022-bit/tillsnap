@@ -72,18 +72,24 @@ const env = (key: string): string | undefined => {
 
 // Explicit off-switch. The deployer sets `VITE_AUTH_ENABLED=true` when it
 // provisions auth; set it to "false" to force auth off everywhere (dev user).
+const onWorkers =
+  typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+
 const authDisabled = env("VITE_AUTH_ENABLED") === "false";
 
 // Broker federation creds: the deployer injects a per-app client when deployed;
 // otherwise fall back to the shared live-preview client, which the broker accepts
 // for any `*.grok-sandbox.com` callback (see `./preview`).
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
-const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? PREVIEW_CLIENT_ID;
-const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? PREVIEW_CLIENT_SECRET;
+// The shared preview OAuth client is deliberately preview-only. Production
+// must use its own broker client credentials; email/password remains available
+// without enabling the shared preview client on a public app origin.
+const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? (!onWorkers ? PREVIEW_CLIENT_ID : undefined);
+const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? (!onWorkers ? PREVIEW_CLIENT_SECRET : undefined);
 
-/** True when federated sign-in is active (real auth is enforced). */
+/** True when real authentication is active (email/password or app OAuth). */
 export const authConfigured =
-  !authDisabled && Boolean(grokClientId && grokClientSecret);
+  !authDisabled && (emailAndPasswordEnabled || Boolean(grokClientId && grokClientSecret));
 
 // This app's own Better Auth origin. When deployed the deployer injects the
 // public URL. In the sandbox live preview there's no fixed URL (each preview gets
@@ -103,47 +109,25 @@ const LOCAL_DEV_ORIGINS: string[] = [
   "http://127.0.0.1:8080",
   "http://[::1]:8080",
 ];
-const LIVE_HOSTS = ["*.workers.dev", "*.pages.dev"];
-const baseURL = explicitBaseURL ?? {
-  // Include loopback hosts so dynamic baseURL resolves for local email/password
-  // (not only the preview wildcard). Workers and Pages hosts are the live site.
-  allowedHosts: [...previewAllowedHosts, "localhost", "127.0.0.1", "[::1]", ...LIVE_HOSTS],
-  // `auto` → trust both http:// and https:// expansions of allowedHosts
-  // (preview is https; local dev is http).
-  protocol: "auto" as const,
-  fallback: "http://localhost:8080",
-};
+const baseURL = explicitBaseURL ?? (
+  onWorkers
+    ? "https://tillsnap.pages.dev"
+    : {
+        // Local dev and the isolated live preview use dynamic hosts. The public
+        // Cloudflare deployment is pinned to its exact origin above.
+        allowedHosts: [...previewAllowedHosts, "localhost", "127.0.0.1", "[::1]"],
+        protocol: "auto" as const,
+        fallback: "http://localhost:8080",
+      }
+);
 
-/** The origin of this request, so a custom domain is accepted as itself. */
-function sameHostOrigin(request?: Request): string[] {
-  const headers = request?.headers;
-  if (!headers || typeof headers.get !== "function") return [];
-  const found: string[] = [];
-  const originHeader = headers.get("origin") || headers.get("referer") || "";
-  if (originHeader) {
-    try {
-      found.push(new URL(originHeader).origin);
-    } catch {
-      /* ignore a bad origin header */
-    }
-  }
-  const host = (headers.get("x-forwarded-host") || headers.get("host") || "").split(",")[0]?.trim().toLowerCase() ?? "";
-  if (host && /^[a-z0-9.-]+(?::\d+)?$/i.test(host)) {
-    const forwarded = (headers.get("x-forwarded-proto") || "").split(",")[0]?.trim().toLowerCase();
-    const proto = forwarded === "http" || forwarded === "https" ? forwarded : "https";
-    found.push(`${proto}://${host}`);
-  }
-  return found;
-}
-
-// Origins Better Auth accepts on credentialed POSTs (sign-up/sign-in, etc.).
-// Missing entries here surface as FORBIDDEN "Invalid origin".
-const trustedOrigins = (request?: Request) => [
+// Only trust configured origins. Never derive trusted origins from the
+// incoming Origin, Referer, Host or X-Forwarded-Host headers.
+const trustedOrigins = () => [
   ...(explicitBaseURL ? [explicitBaseURL] : []),
-  ...previewAllowedHosts.flatMap((host) => [`https://${host}`, `http://${host}`]),
-  ...LOCAL_DEV_ORIGINS,
-  ...LIVE_HOSTS.flatMap((host) => [`https://${host}`, `http://${host}`]),
-  ...sameHostOrigin(request),
+  ...(onWorkers ? ["https://tillsnap.pages.dev"] : []),
+  ...(!onWorkers ? previewAllowedHosts.map((host) => `https://${host}`) : []),
+  ...(!onWorkers ? LOCAL_DEV_ORIGINS : []),
 ];
 
 const databaseUrl = env("DATABASE_URL");
@@ -165,7 +149,7 @@ export const SESSION_TOKEN_COOKIE = "__Host-grok-auth.session_token";
 // Built separately so the `betterAuth({...})` call stays easy to edit without
 // breaking brackets (models often trip on the conditional plugin spread).
 const grokOAuthPlugin =
-  authConfigured && GROK_PROVIDERS.length > 0
+  authConfigured && grokClientId && grokClientSecret && GROK_PROVIDERS.length > 0
     ? genericOAuth({
       config: GROK_PROVIDERS.map(({ providerId, idp }) => ({
         providerId,
@@ -186,9 +170,6 @@ const grokOAuthPlugin =
       })),
     })
   : null;
-
-const onWorkers =
-  typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
 
 let authInstance: any;
 
@@ -251,7 +232,9 @@ export function getAuth() {
   session: { cookieCache: { enabled: true, maxAge: 300 } },
 
   // Local email/password — toggled only via `./email-password` (not a plugin).
-  ...(emailAndPasswordEnabled ? { emailAndPassword: { enabled: true } } : {}),
+  ...(emailAndPasswordEnabled
+    ? { emailAndPassword: { enabled: true, minPasswordLength: 12, maxPasswordLength: 128 } }
+    : {}),
 
   // `__Host-` prefixed cookies: the browser REFUSES any same-named cookie that
   // carries a `Domain` attribute, so a sibling `*.grok.me` app cannot "toss" a
@@ -260,10 +243,21 @@ export function getAuth() {
   // Domain), so we drop its auto prefix (`useSecureCookies: false`) and set
   // Secure + the names ourselves. (Browsers allow Secure cookies on
   // `http://localhost`, so local dev still works.)
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 50,
+    customRules: {
+      "/sign-in/email": { window: 60, max: 5 },
+      "/sign-up/email": { window: 3600, max: 3 },
+      "/two-factor/*": { window: 60, max: 5 },
+    },
+  },
+
   advanced: {
-    // The live shop is whatever host Cloudflare serves. An allow-list kept
-    // rejecting that host with "Invalid origin" on email sign-in.
-    disableOriginCheck: true,
+    // Cloudflare overwrites this header at its edge. Do not trust arbitrary
+    // X-Forwarded-For values supplied by browsers.
+    ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
     useSecureCookies: false,
     defaultCookieAttributes: { secure: true, sameSite: "lax", path: "/" },
     cookies: {
