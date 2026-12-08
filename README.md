@@ -61,7 +61,7 @@ npx wrangler deploy
 
 - `BETTER_AUTH_SECRET`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_PORTAL_CONFIGURATION_ID` are stored securely as Cloudflare Worker secrets.
 - `STRIPE_SECRET_KEY` is still required for live Checkout and Customer Portal API calls; add it as a Worker secret before accepting subscriptions.
-- TillSnap's app data and auth database are backed by its Cloudflare Durable Object/PGlite setup; a separate `DATABASE_URL` is optional, not a prerequisite for this Stripe flow.
+- TillSnap's shop data is stored in its Durable Object. Better Auth uses the existing Cloudflare D1 database `tillsnap-auth` through the `TILLSNAP_AUTH_DB` binding declared in `wrangler.jsonc`; a separate `DATABASE_URL` is not required.
 - Stripe checkout code and webhook endpoint are implemented, but the Stripe API and webhook secrets must be configured in Cloudflare before a customer can complete a real payment.
 
 The card button inside the till records a card sale already taken on the shop's separate card terminal; it does not charge a shopper's card. The £20 monthly subscription is a separate Stripe-hosted payment.
