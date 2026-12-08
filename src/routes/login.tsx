@@ -70,7 +70,8 @@ function Login() {
             {mode === "up" ? (
               <input
                 className="w-full rounded-xl border border-line bg-paper px-3 py-3"
-                placeholder="Your name"\n                autoComplete="name"
+                placeholder="Your name"
+                autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -79,7 +80,9 @@ function Login() {
               type="email"
               required
               className="w-full rounded-xl border border-line bg-paper px-3 py-3"
-              placeholder="Email"\n              autoComplete="email"\n              autoCapitalize="none"
+              placeholder="Email"
+              autoComplete="email"
+              autoCapitalize="none"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -88,7 +91,8 @@ function Login() {
               required
               minLength={8}
               className="w-full rounded-xl border border-line bg-paper px-3 py-3"
-              placeholder="Password"\n              autoComplete={mode === "up" ? "new-password" : "current-password"}
+              placeholder="Password"
+              autoComplete={mode === "up" ? "new-password" : "current-password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
