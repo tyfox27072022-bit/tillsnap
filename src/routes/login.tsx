@@ -89,7 +89,7 @@ function Login() {
             <input
               type="password"
               required
-              minLength={8}
+              minLength={mode === "up" ? 12 : 8}
               className="w-full rounded-xl border border-line bg-paper px-3 py-3"
               placeholder="Password"
               autoComplete={mode === "up" ? "new-password" : "current-password"}
