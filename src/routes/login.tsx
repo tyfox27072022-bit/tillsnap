@@ -4,6 +4,20 @@ import { authClient, authEnabled } from "@/lib/auth/client";
 
 export const Route = createFileRoute("/login")({ component: Login });
 
+function formatAuthError(message: string | undefined, fallback: string): string {
+  const detail = message?.trim() ?? "";
+  if (/invalid origin/i.test(detail)) {
+    return "This site address is not allowed to sign in yet. The site configuration needs updating.";
+  }
+  if (/already exists|already registered|user already exists/i.test(detail)) {
+    return "An account with this email already exists. Sign in instead.";
+  }
+  if (/invalid (email|password)|email or password|invalid credentials|user not found|incorrect password/i.test(detail)) {
+    return "That email or password is not right. If you are new, choose Need an account.";
+  }
+  return detail || fallback;
+}
+
 function Login() {
   const navigate = useNavigate();
   const [mode, setMode] = useState<"in" | "up">("in");
@@ -19,16 +33,17 @@ function Login() {
     setError("");
     try {
       if (mode === "up") {
-        const res = await authClient.signUp.email({ email, password, name: name || email });
-        if (res.error) throw new Error(res.error.message || "Could not create the account");
+        const normalizedEmail = email.trim().toLowerCase();
+        const res = await authClient.signUp.email({
+          email: normalizedEmail,
+          password,
+          name: name.trim() || normalizedEmail,
+        });
+        if (res.error) throw new Error(formatAuthError(res.error.message, "Could not create the account"));
       } else {
-        const res = await authClient.signIn.email({ email, password });
+        const res = await authClient.signIn.email({ email: email.trim().toLowerCase(), password });
         if (res.error) {
-          const message = res.error.message || "Could not sign in";
-          if (/invalid origin/i.test(message)) {
-            throw new Error("This site address is not allowed to sign in yet. Redeploy, then try again.");
-          }
-          throw new Error("That email or password is not right. New here? Tap Need an account.");
+          throw new Error(formatAuthError(res.error.message, "Could not sign in"));
         }
       }
       await navigate({ to: "/" });
@@ -55,7 +70,7 @@ function Login() {
             {mode === "up" ? (
               <input
                 className="w-full rounded-xl border border-line bg-paper px-3 py-3"
-                placeholder="Your name"
+                placeholder="Your name"\n                autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -64,7 +79,7 @@ function Login() {
               type="email"
               required
               className="w-full rounded-xl border border-line bg-paper px-3 py-3"
-              placeholder="Email"
+              placeholder="Email"\n              autoComplete="email"\n              autoCapitalize="none"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -73,7 +88,7 @@ function Login() {
               required
               minLength={8}
               className="w-full rounded-xl border border-line bg-paper px-3 py-3"
-              placeholder="Password"
+              placeholder="Password"\n              autoComplete={mode === "up" ? "new-password" : "current-password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
