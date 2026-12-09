@@ -66,6 +66,6 @@ export async function storeQuery<T = Record<string, unknown>>(
   return json.rows ?? [];
 }
 
-export function useDurableStore(): boolean {
+export function isDurableStore(): boolean {
   return onWorkers() && !hasDatabaseUrl();
 }
