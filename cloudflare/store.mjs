@@ -84,6 +84,12 @@ create table if not exists join_rate_limits (
 );
 `;
 
+function box(value) {
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "bigint") return Number(value);
+  return value;
+}
+
 function runOne(sql, text, params) {
   const cursor = sql.exec(placeholders(toSqlite(text)), ...params.map(box));
   return cursor.toArray().map((row) => {
@@ -97,7 +103,7 @@ export class TillSnapStore {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    ctx.blockConcurrencyWhile(async () => {
+    ctx.blockConcurrencyWhile(() => {
       const sql = ctx.storage.sql;
       for (const statement of SCHEMA.split(";").map((s) => s.trim()).filter(Boolean)) {
         sql.exec(statement);
@@ -110,29 +116,19 @@ export class TillSnapStore {
       const body = await request.json();
       const sql = this.ctx.storage.sql;
 
-      // Atomic multi-statement transaction for checkout / void / shop create.
       if (Array.isArray(body.batch)) {
-        const results = [];
-        sql.exec("BEGIN");
-        try {
+        // Cloudflare Durable Object SQLite: atomic multi-statement via transactionSync.
+        // All SQL inside the callback is synchronous; throw aborts the transaction.
+        const results = this.ctx.storage.transactionSync(() => {
+          const out = [];
           for (const step of body.batch) {
             const text = String(step.text ?? "");
             const params = Array.isArray(step.params) ? step.params : [];
-            results.push(runOne(sql, text, params));
+            out.push(runOne(sql, text, params));
           }
-          sql.exec("COMMIT");
-          return Response.json({ results });
-        } catch (error) {
-          try {
-            sql.exec("ROLLBACK");
-          } catch {
-            /* ignore */
-          }
-          return Response.json(
-            { error: error instanceof Error ? error.message : "Store transaction failed" },
-            { status: 400 },
-          );
-        }
+          return out;
+        });
+        return Response.json({ results });
       }
 
       const text = String(body.text ?? "");
@@ -146,10 +142,4 @@ export class TillSnapStore {
       );
     }
   }
-}
-
-function box(value) {
-  if (typeof value === "boolean") return value ? 1 : 0;
-  if (typeof value === "bigint") return Number(value);
-  return value;
 }
