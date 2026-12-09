@@ -84,6 +84,15 @@ create table if not exists join_rate_limits (
 );
 `;
 
+function runOne(sql, text, params) {
+  const cursor = sql.exec(placeholders(toSqlite(text)), ...params.map(box));
+  return cursor.toArray().map((row) => {
+    const out = {};
+    for (const [key, value] of Object.entries(row)) out[key] = value;
+    return out;
+  });
+}
+
 export class TillSnapStore {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -93,21 +102,42 @@ export class TillSnapStore {
       for (const statement of SCHEMA.split(";").map((s) => s.trim()).filter(Boolean)) {
         sql.exec(statement);
       }
-      // Production Durable Object no longer seeds test manager/staff accounts.
     });
   }
 
   async fetch(request) {
     try {
       const body = await request.json();
-      const text = placeholders(toSqlite(String(body.text ?? "")));
-      const params = Array.isArray(body.params) ? body.params.map(box) : [];
-      const cursor = this.ctx.storage.sql.exec(text, ...params);
-      const rows = cursor.toArray().map((row) => {
-        const out = {};
-        for (const [key, value] of Object.entries(row)) out[key] = value;
-        return out;
-      });
+      const sql = this.ctx.storage.sql;
+
+      // Atomic multi-statement transaction for checkout / void / shop create.
+      if (Array.isArray(body.batch)) {
+        const results = [];
+        sql.exec("BEGIN");
+        try {
+          for (const step of body.batch) {
+            const text = String(step.text ?? "");
+            const params = Array.isArray(step.params) ? step.params : [];
+            results.push(runOne(sql, text, params));
+          }
+          sql.exec("COMMIT");
+          return Response.json({ results });
+        } catch (error) {
+          try {
+            sql.exec("ROLLBACK");
+          } catch {
+            /* ignore */
+          }
+          return Response.json(
+            { error: error instanceof Error ? error.message : "Store transaction failed" },
+            { status: 400 },
+          );
+        }
+      }
+
+      const text = String(body.text ?? "");
+      const params = Array.isArray(body.params) ? body.params : [];
+      const rows = runOne(sql, text, params);
       return Response.json({ rows });
     } catch (error) {
       return Response.json(
