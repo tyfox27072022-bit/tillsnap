@@ -17,17 +17,10 @@
       "migrations_dir": "./migrations/auth"
     }
   ],
-  "durable_objects": {
-    "bindings": [{ "name": "TILLSNAP", "class_name": "TillSnapStore" }]
-  },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TillSnapStore"] }],
-  "build": {
-    "command": "DEPLOY_TARGET=cloudflare ./node_modules/.bin/vite build && cp cloudflare/store.mjs dist/server/store.mjs && cp cloudflare/worker.mjs dist/server/worker.mjs"
-  }
-,
   "previews": {
     "vars": {
-      "APP_ENV": "preview"
+      "APP_ENV": "preview",
+      "BETTER_AUTH_URL": "https://security-auth-hardening-2026-12-tillsnap.quinnlanfox20.workers.dev"
     },
     "d1_databases": [
       {
@@ -42,5 +35,12 @@
         { "name": "TILLSNAP", "class_name": "TillSnapStore" }
       ]
     }
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "TILLSNAP", "class_name": "TillSnapStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TillSnapStore"] }],
+  "build": {
+    "command": "DEPLOY_TARGET=cloudflare ./node_modules/.bin/vite build && cp cloudflare/store.mjs dist/server/store.mjs && cp cloudflare/worker.mjs dist/server/worker.mjs"
   }
 }
