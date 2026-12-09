@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { randomBytes } from "node:crypto";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql } from "@/lib/db";
 
@@ -77,10 +78,12 @@ async function assertOpen(userId: string) {
   return m;
 }
 
+/** Cryptographically secure 10-char join code (CSPRNG). */
 function newCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = randomBytes(10);
   let code = "";
-  for (let i = 0; i < 6; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  for (let i = 0; i < 10; i++) code += alphabet[bytes[i]! % alphabet.length];
   return code;
 }
 
@@ -105,27 +108,42 @@ export const createShop = createServerFn({ method: "POST" })
     if (existing) return existing;
     const sql = await getSql();
     const id = `shop_${Date.now().toString(36)}`;
-    const joinCode = newCode();
-    await sql`
-      insert into shops (id, name, join_code, billing_status, payment_due_at)
-      values (${id}, ${data.name}, ${joinCode}, 'trial', now() + interval '14 days')
-    `;
-    await sql`
-      insert into memberships (user_id, shop_id, role)
-      values (${context.userId}, ${id}, 'admin')
-    `;
-    for (const [barcode, name, price, stock, category] of STARTER) {
-      await sql`
-        insert into products (shop_id, barcode, name, price_pence, stock, category)
-        values (${id}, ${barcode}, ${name}, ${price}, ${stock}, ${category})
-      `;
+    let joinCode = newCode();
+    // Uniqueness retry (join_code unique constraint assumed).
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        await sql.begin(async (tx) => {
+          await tx`
+            insert into shops (id, name, join_code, billing_status, payment_due_at)
+            values (${id}, ${data.name}, ${joinCode}, 'trial', now() + interval '14 days')
+          `;
+          await tx`
+            insert into memberships (user_id, shop_id, role)
+            values (${context.userId}, ${id}, 'admin')
+          `;
+          for (const [barcode, name, price, stock, category] of STARTER) {
+            await tx`
+              insert into products (shop_id, barcode, name, price_pence, stock, category)
+              values (${id}, ${barcode}, ${name}, ${price}, ${stock}, ${category})
+            `;
+          }
+        });
+        return mine(context.userId);
+      } catch (e: unknown) {
+        const msg = String((e as Error)?.message || e);
+        if (msg.includes("join_code") || msg.includes("unique")) {
+          joinCode = newCode();
+          continue;
+        }
+        throw e;
+      }
     }
-    return mine(context.userId);
+    throw new Error("Could not allocate a unique shop code. Try again.");
   });
 
 export const joinShop = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator(z.object({ code: z.string().trim().min(4).max(12) }))
+  .validator(z.object({ code: z.string().trim().min(4).max(16) }))
   .handler(async ({ context, data }) => {
     const existing = await mine(context.userId);
     if (existing) return existing;
@@ -155,9 +173,33 @@ export const leaveShop = createServerFn({ method: "POST" })
     const m = await mine(context.userId);
     if (!m || m.role !== "staff") return { rotated: false };
     const sql = await getSql();
+    // Staff leaving must NOT rotate the invitation code (manager-only).
     await sql`delete from memberships where user_id = ${context.userId} and shop_id = ${m.shopId}`;
-    await sql`update shops set join_code = ${newCode()} where id = ${m.shopId}`;
-    return { rotated: true };
+    return { rotated: false };
+  });
+
+/** Manager-only: rotate invitation code. */
+export const rotateJoinCode = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const m = await mine(context.userId);
+    if (!m || m.role !== "admin") throw new Error("Managers only.");
+    const sql = await getSql();
+    let code = newCode();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        await sql`update shops set join_code = ${code} where id = ${m.shopId}`;
+        return { joinCode: code };
+      } catch (e: unknown) {
+        const msg = String((e as Error)?.message || e);
+        if (msg.includes("join_code") || msg.includes("unique")) {
+          code = newCode();
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw new Error("Could not allocate a unique shop code.");
   });
 
 export const listProducts = createServerFn({ method: "GET" })
@@ -222,17 +264,36 @@ export const saveProduct = createServerFn({ method: "POST" })
     const m = await assertOpen(context.userId);
     if (!m) throw new Error("Join a shop first.");
     const sql = await getSql();
-    await sql`
-      insert into products (shop_id, barcode, name, price_pence, stock, low_stock_at, category, updated_at)
-      values (${m.shopId}, ${data.barcode}, ${data.name}, ${data.pricePence}, ${data.stock}, ${data.lowStockAt}, ${data.category}, now())
-      on conflict (shop_id, barcode) do update set
-        name = excluded.name,
-        price_pence = excluded.price_pence,
-        stock = excluded.stock,
-        low_stock_at = excluded.low_stock_at,
-        category = excluded.category,
-        updated_at = now()
-    `;
+    if (m.role === "staff") {
+      // Staff may update name/stock/category/lowStock but NEVER price.
+      const existing = await sql<{ price_pence: number }>`
+        select price_pence from products
+        where shop_id = ${m.shopId} and barcode = ${data.barcode}
+        limit 1
+      `;
+      if (!existing[0]) throw new Error("Only managers can add products or set prices.");
+      await sql`
+        update products set
+          name = ${data.name},
+          stock = ${data.stock},
+          low_stock_at = ${data.lowStockAt},
+          category = ${data.category},
+          updated_at = now()
+        where shop_id = ${m.shopId} and barcode = ${data.barcode}
+      `;
+    } else {
+      await sql`
+        insert into products (shop_id, barcode, name, price_pence, stock, low_stock_at, category, updated_at)
+        values (${m.shopId}, ${data.barcode}, ${data.name}, ${data.pricePence}, ${data.stock}, ${data.lowStockAt}, ${data.category}, now())
+        on conflict (shop_id, barcode) do update set
+          name = excluded.name,
+          price_pence = excluded.price_pence,
+          stock = excluded.stock,
+          low_stock_at = excluded.low_stock_at,
+          category = excluded.category,
+          updated_at = now()
+      `;
+    }
     await raiseIfOut(m.shopId, data.barcode, data.name, data.stock);
     return { ok: true };
   });
@@ -305,38 +366,60 @@ export const checkout = createServerFn({ method: "POST" })
     const m = await assertOpen(context.userId);
     if (!m) throw new Error("Join a shop first.");
     const sql = await getSql();
-    const sold: Array<{ barcode: string; name: string; qty: number; pricePence: number }> = [];
-    let total = 0;
-    for (const line of data.lines) {
-      const rows = await sql<{ name: string; price_pence: number; stock: number }>`
-        select name, price_pence, stock from products
-        where shop_id = ${m.shopId} and barcode = ${line.barcode}
-        limit 1
+
+    // Atomic: stock decrements + sale insert in one transaction; reject on insufficient stock.
+    const result = await sql.begin(async (tx) => {
+      const sold: Array<{ barcode: string; name: string; qty: number; pricePence: number }> = [];
+      let total = 0;
+      for (const line of data.lines) {
+        const rows = await tx<{
+          name: string;
+          price_pence: number;
+          stock: number;
+        }>`
+          select name, price_pence, stock from products
+          where shop_id = ${m.shopId} and barcode = ${line.barcode}
+          for update
+          limit 1
+        `;
+        const p = rows[0];
+        if (!p) throw new Error(`Unknown barcode ${line.barcode}`);
+        if (Number(p.stock) < line.qty) {
+          throw new Error(`${p.name} only has ${p.stock} left.`);
+        }
+        const next = Number(p.stock) - line.qty;
+        await tx`
+          update products set stock = ${next}, updated_at = now()
+          where shop_id = ${m.shopId} and barcode = ${line.barcode}
+        `;
+        if (next <= 0) {
+          const open = await tx<{ id: number }>`
+            select id from alerts
+            where shop_id = ${m.shopId} and barcode = ${line.barcode} and dismissed = false
+            limit 1
+          `;
+          if (!open[0]) {
+            await tx`
+              insert into alerts (shop_id, barcode, name)
+              values (${m.shopId}, ${line.barcode}, ${p.name})
+            `;
+          }
+        }
+        const price = Number(p.price_pence);
+        total += price * line.qty;
+        sold.push({ barcode: line.barcode, name: p.name, qty: line.qty, pricePence: price });
+      }
+      if (data.method === "cash" && (data.cashReceivedPence === undefined || data.cashReceivedPence < total)) {
+        throw new Error("Cash received must be at least the sale total.");
+      }
+      const inserted = await tx<{ id: number }>`
+        insert into sales (shop_id, user_id, total_pence, items, method)
+        values (${m.shopId}, ${context.userId}, ${total}, ${JSON.stringify(sold)}, ${data.method})
+        returning id
       `;
-      const p = rows[0];
-      if (!p) throw new Error(`Unknown barcode ${line.barcode}`);
-      const next = Number(p.stock) - line.qty;
-      if (next < 0) throw new Error(`${p.name} only has ${p.stock} left.`);
-      await sql`
-        update products set stock = ${next}, updated_at = now()
-        where shop_id = ${m.shopId} and barcode = ${line.barcode}
-      `;
-      await raiseIfOut(m.shopId, line.barcode, p.name, next);
-      const price = Number(p.price_pence);
-      total += price * line.qty;
-      sold.push({ barcode: line.barcode, name: p.name, qty: line.qty, pricePence: price });
-    }
-    if (data.method === "cash" && (data.cashReceivedPence === undefined || data.cashReceivedPence < total)) {
-      throw new Error("Cash received must be at least the sale total.");
-    }
-    await sql`
-      insert into sales (shop_id, user_id, total_pence, items, method)
-      values (${m.shopId}, ${context.userId}, ${total}, ${JSON.stringify(sold)}, ${data.method})
-    `;
-    const saved = await sql<{ id: number }>`
-      select id from sales where shop_id = ${m.shopId} order by id desc limit 1
-    `;
-    return { totalPence: total, id: Number(saved[0]?.id ?? 0), method: data.method };
+      return { totalPence: total, id: Number(inserted[0]?.id ?? 0), method: data.method };
+    });
+    return result;
   });
 
 export const voidLastSale = createServerFn({ method: "POST" })
@@ -346,23 +429,34 @@ export const voidLastSale = createServerFn({ method: "POST" })
     if (!m) throw new Error("Join a shop first.");
     if (m.role !== "admin") throw new Error("Only the manager can undo a sale.");
     const sql = await getSql();
-    const rows = await sql<{ id: number; items: string }>`
-      select id, items from sales
-      where shop_id = ${m.shopId} and voided = false
-      order by id desc
-      limit 1
-    `;
-    const sale = rows[0];
-    if (!sale) throw new Error("There is no sale to cancel.");
-    const items = JSON.parse(sale.items) as Array<{ barcode: string; qty: number }>;
-    for (const item of items) {
-      await sql`
-        update products set stock = stock + ${item.qty}, updated_at = now()
-        where shop_id = ${m.shopId} and barcode = ${item.barcode}
+
+    // Atomic + idempotent: claim the sale with voided=false under lock, restore stock once.
+    const outcome = await sql.begin(async (tx) => {
+      const rows = await tx<{ id: number; items: string }>`
+        select id, items from sales
+        where shop_id = ${m.shopId} and voided = false
+        order by id desc
+        limit 1
+        for update
       `;
-    }
-    await sql`update sales set voided = true where id = ${sale.id}`;
-    return { ok: true };
+      const sale = rows[0];
+      if (!sale) throw new Error("There is no sale to cancel.");
+      const claimed = await tx`
+        update sales set voided = true
+        where id = ${sale.id} and voided = false
+        returning id
+      `;
+      if (!claimed[0]) return { ok: true as const, already: true };
+      const items = JSON.parse(sale.items) as Array<{ barcode: string; qty: number }>;
+      for (const item of items) {
+        await tx`
+          update products set stock = stock + ${item.qty}, updated_at = now()
+          where shop_id = ${m.shopId} and barcode = ${item.barcode}
+        `;
+      }
+      return { ok: true as const, already: false };
+    });
+    return outcome;
   });
 
 export const listSales = createServerFn({ method: "GET" })
