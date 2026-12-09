@@ -124,9 +124,16 @@ const MUTABLE_TABLES = new Set([
 
 export function isAllowedMutationSql(text) {
   const t = String(text).trim();
-  if (!t || t.includes(";") || /--|\/\*/.test(t)) return false;
-  const match = t.match(/^\s*(insert\s+into|update|delete\s+from)\s+["']?([a-z_][a-z0-9_]*)["']?/i);
+  if (!t || t.includes(";") || /--|\\*/.test(t)) return false;
+  const match = t.match(/^\\s*(insert\\s+into|update|delete\\s+from)\\s+["']?([a-z_][a-z0-9_]*)["']?/i);
   if (!match || !MUTABLE_TABLES.has(match[2].toLowerCase())) return false;
+
+  // A target-table check alone is not enough: INSERT ... SELECT, UPDATE ...
+  // FROM, and nested SELECTs could read protected tables while writing an
+  // allowlisted one. Ignore SQL string literals, then reject query/join forms.
+  const withoutStrings = t.replace(/'(?:''|[^'])*'/g, "''");
+  const remainder = withoutStrings.slice(match[0].length);
+  if (/\\b(select|with|using|from)\\b/i.test(remainder)) return false;
   return true;
 }
 
