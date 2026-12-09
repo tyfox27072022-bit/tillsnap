@@ -76,16 +76,13 @@ create table if not exists stripe_events (
   event_type text not null,
   created_at text not null default (datetime('now'))
 );
+create table if not exists join_rate_limits (
+  key_hash text not null,
+  window_start integer not null,
+  hits integer not null default 0,
+  primary key (key_hash, window_start)
+);
 `;
-
-const STARTER = [
-  ["5000112637922", "Semi-skimmed milk 2L", 165, 12, "Grocery"],
-  ["5000159461122", "White loaf", 135, 8, "Grocery"],
-  ["5449000000996", "Cola 500ml", 145, 24, "Drinks"],
-  ["5000328270715", "Salted crisps", 95, 30, "Snacks"],
-  ["7622210449283", "Milk chocolate bar", 120, 18, "Snacks"],
-  ["5010182997204", "Washing-up liquid", 149, 6, "Household"],
-];
 
 export class TillSnapStore {
   constructor(ctx, env) {
@@ -96,31 +93,7 @@ export class TillSnapStore {
       for (const statement of SCHEMA.split(";").map((s) => s.trim()).filter(Boolean)) {
         sql.exec(statement);
       }
-      sql.exec(
-        `insert into shops (id, name, join_code, billing_status, payment_due_at)
-         values ('shop_test', 'Corner shop', 'SNAP01', 'trial', datetime('now', '+14 days'))
-         on conflict (id) do nothing`,
-      );
-      sql.exec(
-        `insert into memberships (user_id, shop_id, role) values ('test-manager', 'shop_test', 'admin')
-         on conflict (user_id, shop_id) do nothing`,
-      );
-      sql.exec(
-        `insert into memberships (user_id, shop_id, role) values ('test-staff', 'shop_test', 'staff')
-         on conflict (user_id, shop_id) do nothing`,
-      );
-      for (const [barcode, name, price, stock, category] of STARTER) {
-        sql.exec(
-          `insert into products (shop_id, barcode, name, price_pence, stock, category)
-           values ('shop_test', ?, ?, ?, ?, ?)
-           on conflict (shop_id, barcode) do nothing`,
-          barcode,
-          name,
-          price,
-          stock,
-          category,
-        );
-      }
+      // Production Durable Object no longer seeds test manager/staff accounts.
     });
   }
 
