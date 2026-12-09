@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createHash, randomBytes } from "node:crypto";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql } from "@/lib/db";
-import { storeOp, useDurableStore } from "@/lib/store-op";
+import { storeOp, isDurableStore } from "@/lib/store-op";
 
 type Membership = {
   shopId: string;
@@ -120,7 +120,7 @@ export const createShop = createServerFn({ method: "POST" })
     let joinCode = newCode();
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        if (useDurableStore()) {
+        if (isDurableStore()) {
           await storeOp("createShop", {
             id,
             name: data.name,
@@ -344,7 +344,7 @@ export const checkout = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const m = await assertOpen(context.userId);
     if (!m) throw new Error("Join a shop first.");
-    if (useDurableStore()) {
+    if (isDurableStore()) {
       return storeOp<{ totalPence: number; id: number; method: string }>("checkout", {
         shopId: m.shopId,
         userId: context.userId,
@@ -396,7 +396,7 @@ export const voidSale = createServerFn({ method: "POST" })
     if (!m) throw new Error("Join a shop first.");
     if (m.role !== "admin") throw new Error("Only the manager can undo a sale.");
     const saleId = data.saleId;
-    if (useDurableStore()) {
+    if (isDurableStore()) {
       return storeOp<{ ok: true; already: boolean; saleId: number }>("void", {
         shopId: m.shopId,
         saleId,
