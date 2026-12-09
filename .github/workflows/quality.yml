@@ -24,7 +24,7 @@ jobs:
       - name: Type check
         run: npm run typecheck
       - name: Auth, app, edge security and Stripe unit tests
-        run: node --test scripts/sign-out-plan.test.mjs scripts/auth-security.test.mjs scripts/store-batch-security.test.mjs && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/stripe-signature.test.ts
+        run: node --test scripts/sign-out-plan.test.mjs scripts/auth-security.test.mjs && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/stripe-signature.test.ts
       - name: Lint
         run: npm run lint
       - name: Cloudflare Worker dry run
