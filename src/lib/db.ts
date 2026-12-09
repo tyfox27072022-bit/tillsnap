@@ -244,18 +244,31 @@ function createStoreSql(): Promise<Sql> {
     idFromName: (name: string) => unknown;
     get: (id: unknown) => { fetch: (input: string, init?: RequestInit) => Promise<Response> };
   };
-  const env = (globalThis as typeof globalThis & { __TILLSNAP_ENV?: { TILLSNAP?: StoreBinding } }).__TILLSNAP_ENV;
+  const env = (globalThis as typeof globalThis & {
+    __TILLSNAP_ENV?: { TILLSNAP?: StoreBinding; STORE_INTERNAL_SECRET?: string };
+  }).__TILLSNAP_ENV;
   const binding = env?.TILLSNAP;
   if (!binding) {
     return Promise.reject(new Error("The live shop store is not connected yet. Redeploy TillSnap."));
   }
-  // Resolve the stub inside each query. A stub created by one request
-  // handler cannot be used by a later request handler in the same Worker isolate.
+  const secret =
+    env?.STORE_INTERNAL_SECRET ||
+    (typeof process !== "undefined" ? process.env.STORE_INTERNAL_SECRET : undefined);
+  if (!secret || secret.length < 16) {
+    return Promise.reject(
+      new Error("STORE_INTERNAL_SECRET must be configured for Durable Object access"),
+    );
+  }
+  // Secret lives only in the Worker isolate (request env). Never expose to the browser.
   return Promise.resolve(
     toSql(async <T>(text: string, params: unknown[]) => {
       const stub = binding.get(binding.idFromName("tillsnap"));
       const res = await stub.fetch("https://store/sql", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-TillSnap-Store-Secret": secret,
+        },
         body: JSON.stringify({ text, params }),
       });
       const json = (await res.json()) as { rows?: T[]; error?: string };
