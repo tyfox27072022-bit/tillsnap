@@ -114,6 +114,22 @@ function isReadOnlySql(text) {
   return /^\s*(with\b[\s\S]+)?select\b/i.test(t);
 }
 
+// Only the authenticated Worker may request a transactional write batch.
+// Keep the statement surface deliberately narrow: one parameterized DML
+// statement per step, against the app's known tables, with no SQL chaining.
+const MUTABLE_TABLES = new Set([
+  "shops", "memberships", "products", "alerts", "sales",
+  "stripe_events", "join_rate_limits",
+]);
+
+export function isAllowedMutationSql(text) {
+  const t = String(text).trim();
+  if (!t || t.includes(";") || /--|\/\*/.test(t)) return false;
+  const match = t.match(/^\\s*(insert\\s+into|update|delete\\s+from)\\s+["']?([a-z_][a-z0-9_]*)["']?/i);
+  if (!match || !MUTABLE_TABLES.has(match[2].toLowerCase())) return false;
+  return true;
+}
+
 function doCheckout(sql, body) {
   const shopId = body.shopId;
   const userId = body.userId;
@@ -251,6 +267,24 @@ export class TillSnapStore {
           return doCreateShop(sql, body);
         });
         return Response.json({ result });
+      }
+
+      // Transactional batches are available only through the authenticated
+      // internal operation, never through the public text-query interface.
+      if (op === "batch") {
+        if (!Array.isArray(body.batch) || body.batch.length < 1 || body.batch.length > 50) {
+          return Response.json({ error: "A batch must contain 1 to 50 statements" }, { status: 400 });
+        }
+        const results = this.ctx.storage.transactionSync(() => body.batch.map((step) => {
+          if (!step || typeof step.text !== "string" || !isAllowedMutationSql(step.text)) {
+            const err = new Error("Batch contains a disallowed mutation");
+            err.status = 403;
+            throw err;
+          }
+          const params = Array.isArray(step.params) ? step.params : [];
+          return runOne(sql, step.text, params);
+        }));
+        return Response.json({ results });
       }
 
       // Parameterized read-only queries only (no batch mutations via SQL text).
