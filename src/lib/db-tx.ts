@@ -20,21 +20,7 @@ export async function withTransaction<T>(
   build: (run: (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>) => Promise<T>,
 ): Promise<T> {
   if (onWorkers() && !hasDatabaseUrl()) {
-    const steps: Step[] = [];
-    const results: Record<string, unknown>[][] = [];
-    let idx = 0;
-    const run = async (text: string, params: unknown[] = []) => {
-      steps.push({ text, params });
-      // Results filled after batch executes; intermediate reads need sequential batching.
-      // For DO we execute the whole batch at the end — so build must only collect steps
-      // that do not depend on prior RETURNING for control flow beyond index order.
-      // Practical pattern: collect all steps, then one batch; RETURNING values available after.
-      return [] as Record<string, unknown>[];
-    };
-    // Two-phase is awkward for CAS. Prefer single batch built by caller via runBatch.
     void build;
-    void idx;
-    void results;
     throw new Error("Use runBatch() on Workers for transactional multi-step SQL");
   }
 
@@ -75,7 +61,6 @@ export async function withTransaction<T>(
 /** Workers DO: execute an ordered batch atomically; returns per-step row arrays. */
 export async function runBatch(steps: Step[]): Promise<Record<string, unknown>[][]> {
   if (!(onWorkers() && !hasDatabaseUrl())) {
-    // Fallback: sequential under withTransaction-style for non-workers
     const out: Record<string, unknown>[][] = [];
     await withTransaction(async (run) => {
       for (const s of steps) out.push(await run(s.text, s.params));
@@ -86,12 +71,19 @@ export async function runBatch(steps: Step[]): Promise<Record<string, unknown>[]
     idFromName: (name: string) => unknown;
     get: (id: unknown) => { fetch: (input: string, init?: RequestInit) => Promise<Response> };
   };
-  const env = (globalThis as typeof globalThis & { __TILLSNAP_ENV?: { TILLSNAP?: StoreBinding } }).__TILLSNAP_ENV;
+  const env = (globalThis as typeof globalThis & {
+    __TILLSNAP_ENV?: { TILLSNAP?: StoreBinding; STORE_INTERNAL_SECRET?: string };
+  }).__TILLSNAP_ENV;
   const binding = env?.TILLSNAP;
   if (!binding) throw new Error("The live shop store is not connected yet. Redeploy TillSnap.");
+  const secret = env?.STORE_INTERNAL_SECRET || process.env.STORE_INTERNAL_SECRET;
+  if (!secret || secret.length < 16) {
+    throw new Error("STORE_INTERNAL_SECRET must be configured for Durable Object access");
+  }
   const stub = binding.get(binding.idFromName("tillsnap"));
   const res = await stub.fetch("https://store/sql", {
     method: "POST",
+    headers: { "Content-Type": "application/json", "X-TillSnap-Store-Secret": secret },
     body: JSON.stringify({ batch: steps }),
   });
   const json = (await res.json()) as { results?: Record<string, unknown>[][]; error?: string };
