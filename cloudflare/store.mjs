@@ -125,7 +125,7 @@ const MUTABLE_TABLES = new Set([
 export function isAllowedMutationSql(text) {
   const t = String(text).trim();
   if (!t || t.includes(";") || /--|\/\*/.test(t)) return false;
-  const match = t.match(/^\\s*(insert\\s+into|update|delete\\s+from)\\s+["']?([a-z_][a-z0-9_]*)["']?/i);
+  const match = t.match(/^\s*(insert\s+into|update|delete\s+from)\s+["']?([a-z_][a-z0-9_]*)["']?/i);
   if (!match || !MUTABLE_TABLES.has(match[2].toLowerCase())) return false;
   return true;
 }
