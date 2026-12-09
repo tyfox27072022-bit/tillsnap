@@ -263,17 +263,22 @@ function createStoreSql(): Promise<Sql> {
   return Promise.resolve(
     toSql(async <T>(text: string, params: unknown[]) => {
       const stub = binding.get(binding.idFromName("tillsnap"));
+      const mutation = /^\\s*(insert\\s+into|update|delete\\s+from)\\b/i.test(text);
       const res = await stub.fetch("https://store/sql", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-TillSnap-Store-Secret": secret,
         },
-        body: JSON.stringify({ text, params }),
+        body: JSON.stringify(
+          mutation
+            ? { op: "batch", batch: [{ text, params }] }
+            : { text, params },
+        ),
       });
-      const json = (await res.json()) as { rows?: T[]; error?: string };
+      const json = (await res.json()) as { rows?: T[]; results?: T[][]; error?: string };
       if (!res.ok) throw new Error(json.error || "Shop store query failed");
-      return json.rows ?? [];
+      return mutation ? (json.results?.[0] ?? []) : (json.rows ?? []);
     }),
   );
 }
