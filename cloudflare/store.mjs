@@ -1,4 +1,5 @@
-/** Translate the app's Postgres-shaped SQL into Durable Object SQLite. */
+/** Durable Object store — internal Worker-only. Requires X-TillSnap-Store-Secret. */
+
 export function toSqlite(text) {
   return text
     .replace(/now\(\)\s*\+\s*interval '14 days'/gi, "datetime('now', '+14 days')")
@@ -103,7 +104,16 @@ function one(sql, text, params) {
   return runOne(sql, text, params)[0] || null;
 }
 
-/** Atomic checkout inside transactionSync — throw rolls everything back. */
+/** Read-only SQL gate: only SELECT (and WITH ... SELECT). */
+function isReadOnlySql(text) {
+  const t = String(text).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ").trim();
+  if (!t) return false;
+  if (/\b(insert|update|delete|drop|alter|attach|detach|pragma|vacuum|reindex|replace|create)\b/i.test(t)) {
+    return false;
+  }
+  return /^\s*(with\b[\s\S]+)?select\b/i.test(t);
+}
+
 function doCheckout(sql, body) {
   const shopId = body.shopId;
   const userId = body.userId;
@@ -155,20 +165,24 @@ function doCheckout(sql, body) {
   return { totalPence: total, id: Number(inserted?.id ?? 0), method };
 }
 
+/** Void a specific sale by id (required). Idempotent if already voided. */
 function doVoid(sql, body) {
   const shopId = body.shopId;
+  const saleId = Number(body.saleId);
+  if (!Number.isInteger(saleId) || saleId <= 0) throw new Error("saleId is required");
   const sale = one(
     sql,
-    "select id, items from sales where shop_id = $1 and voided = 0 order by id desc limit 1",
-    [shopId],
+    "select id, items, voided from sales where shop_id = $1 and id = $2 limit 1",
+    [shopId, saleId],
   );
-  if (!sale) throw new Error("There is no sale to cancel.");
+  if (!sale) throw new Error("Sale not found in this shop.");
+  if (Number(sale.voided) === 1) return { ok: true, already: true, saleId };
   const claimed = one(
     sql,
-    "update sales set voided = 1 where id = $1 and voided = 0 returning id",
-    [sale.id],
+    "update sales set voided = 1 where id = $1 and shop_id = $2 and voided = 0 returning id",
+    [saleId, shopId],
   );
-  if (!claimed) return { ok: true, already: true };
+  if (!claimed) return { ok: true, already: true, saleId };
   const items = JSON.parse(sale.items);
   for (const item of items) {
     runOne(
@@ -177,7 +191,7 @@ function doVoid(sql, body) {
       [item.qty, shopId, item.barcode],
     );
   }
-  return { ok: true, already: false };
+  return { ok: true, already: false, saleId };
 }
 
 function doCreateShop(sql, body) {
@@ -187,10 +201,7 @@ function doCreateShop(sql, body) {
     "insert into shops (id, name, join_code, billing_status, payment_due_at) values ($1, $2, $3, 'trial', datetime('now', '+14 days'))",
     [id, name, joinCode],
   );
-  runOne(sql, "insert into memberships (user_id, shop_id, role) values ($1, $2, 'admin')", [
-    userId,
-    id,
-  ]);
+  runOne(sql, "insert into memberships (user_id, shop_id, role) values ($1, $2, 'admin')", [userId, id]);
   for (const [barcode, pname, price, stock, category] of starter || []) {
     runOne(
       sql,
@@ -213,8 +224,22 @@ export class TillSnapStore {
     });
   }
 
+  assertInternal(request) {
+    const expected = this.env.STORE_INTERNAL_SECRET;
+    if (!expected || typeof expected !== "string" || expected.length < 16) {
+      throw new Error("STORE_INTERNAL_SECRET is not configured");
+    }
+    const got = request.headers.get("X-TillSnap-Store-Secret") || "";
+    if (got !== expected) {
+      const err = new Error("Unauthorized store access");
+      err.status = 401;
+      throw err;
+    }
+  }
+
   async fetch(request) {
     try {
+      this.assertInternal(request);
       const body = await request.json();
       const sql = this.ctx.storage.sql;
       const op = body.op;
@@ -228,25 +253,23 @@ export class TillSnapStore {
         return Response.json({ result });
       }
 
-      if (Array.isArray(body.batch)) {
-        const results = this.ctx.storage.transactionSync(() => {
-          const out = [];
-          for (const step of body.batch) {
-            out.push(runOne(sql, String(step.text ?? ""), Array.isArray(step.params) ? step.params : []));
-          }
-          return out;
-        });
-        return Response.json({ results });
+      // Parameterized read-only queries only (no batch mutations via SQL text).
+      if (body.text) {
+        const text = String(body.text);
+        if (!isReadOnlySql(text)) {
+          return Response.json({ error: "Only read-only SELECT queries are allowed" }, { status: 403 });
+        }
+        const params = Array.isArray(body.params) ? body.params : [];
+        const rows = runOne(sql, text, params);
+        return Response.json({ rows });
       }
 
-      const text = String(body.text ?? "");
-      const params = Array.isArray(body.params) ? body.params : [];
-      const rows = runOne(sql, text, params);
-      return Response.json({ rows });
+      return Response.json({ error: "Unknown store operation" }, { status: 400 });
     } catch (error) {
+      const status = error?.status || 400;
       return Response.json(
         { error: error instanceof Error ? error.message : "Store query failed" },
-        { status: 400 },
+        { status },
       );
     }
   }
