@@ -15,19 +15,26 @@ export type TestAccount = {
   displayName: string;
 };
 
-/** Test accounts and cookies are only valid outside production Workers. */
-export function testAuthAllowed(): boolean {
-  if (process.env.VITE_ALLOW_TEST_AUTH === "1") return process.env.NODE_ENV !== "production";
-  const onWorkers =
-    typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
-  if (onWorkers) return false;
-  return process.env.NODE_ENV !== "production";
+export function isCloudflareWorkers(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
 }
 
-function secret(): string {
+/**
+ * Test authentication is never available on Cloudflare Workers, even if
+ * VITE_ALLOW_TEST_AUTH=1 is set. Local non-production may opt in with the flag,
+ * or defaults on when NODE_ENV is not production and not Workers.
+ */
+export function testAuthAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  // Unconditional Workers denial — checked first.
+  if (isCloudflareWorkers()) return false;
+  if (env.NODE_ENV === "production") return false;
+  if (env.VITE_ALLOW_TEST_AUTH === "1") return true;
+  return env.NODE_ENV !== "production";
+}
+
+function secret() {
   const configured = process.env.BETTER_AUTH_SECRET?.trim();
   if (configured && configured !== "tillsnap-set-BETTER_AUTH_SECRET") return configured;
-  // No predictable fallback. Test cookies cannot be signed without a real secret.
   throw new Error("BETTER_AUTH_SECRET must be set for test sessions");
 }
 
