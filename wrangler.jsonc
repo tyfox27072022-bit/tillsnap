@@ -43,6 +43,7 @@
   "env": {
     "preview": {
       "name": "tillsnap-preview",
+      "workers_dev": false,
       "vars": {
         "APP_ENV": "preview"
       },
