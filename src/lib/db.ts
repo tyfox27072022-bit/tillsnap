@@ -263,7 +263,7 @@ function createStoreSql(): Promise<Sql> {
   return Promise.resolve(
     toSql(async <T>(text: string, params: unknown[]) => {
       const stub = binding.get(binding.idFromName("tillsnap"));
-      const mutation = /^\\s*(insert\\s+into|update|delete\\s+from)\\b/i.test(text);
+      const mutation = /^\s*(insert\s+into|update|delete\s+from)\b/i.test(text);
       const res = await stub.fetch("https://store/sql", {
         method: "POST",
         headers: {
