@@ -103,9 +103,17 @@ const LOCAL_DEV_ORIGINS: string[] = [
   "http://127.0.0.1:8080",
   "http://[::1]:8080",
 ];
+const isPreviewWorker = onWorkers && env("APP_ENV") === "preview";
+const PREVIEW_PAGES_HOSTS = ["*.tillsnap.pages.dev"];
 const baseURL = explicitBaseURL ?? (
   onWorkers
-    ? "https://tillsnap.pages.dev"
+    ? isPreviewWorker
+      ? {
+          allowedHosts: PREVIEW_PAGES_HOSTS,
+          protocol: "auto" as const,
+          fallback: "https://tillsnap.pages.dev",
+        }
+      : "https://tillsnap.pages.dev"
     : {
         // Local dev and the isolated live preview use dynamic hosts. The public
         // Cloudflare deployment is pinned to its exact origin above.
@@ -120,6 +128,7 @@ const baseURL = explicitBaseURL ?? (
 const trustedOrigins = () => [
   ...(explicitBaseURL ? [explicitBaseURL] : []),
   ...(onWorkers ? ["https://tillsnap.pages.dev"] : []),
+  ...(isPreviewWorker ? PREVIEW_PAGES_HOSTS.map((host) => `https://${host}`) : []),
   ...(!onWorkers ? previewAllowedHosts.map((host) => `https://${host}`) : []),
   ...(!onWorkers ? LOCAL_DEV_ORIGINS : []),
 ];
