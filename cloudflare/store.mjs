@@ -99,6 +99,108 @@ function runOne(sql, text, params) {
   });
 }
 
+function one(sql, text, params) {
+  return runOne(sql, text, params)[0] || null;
+}
+
+/** Atomic checkout inside transactionSync — throw rolls everything back. */
+function doCheckout(sql, body) {
+  const shopId = body.shopId;
+  const userId = body.userId;
+  const lines = body.lines || [];
+  const method = body.method || "cash";
+  const cashReceived = body.cashReceivedPence;
+  const sold = [];
+  let total = 0;
+  for (const line of lines) {
+    const p = one(
+      sql,
+      "select name, price_pence, stock from products where shop_id = $1 and barcode = $2 limit 1",
+      [shopId, line.barcode],
+    );
+    if (!p) throw new Error(`Unknown barcode ${line.barcode}`);
+    if (Number(p.stock) < line.qty) throw new Error(`${p.name} only has ${p.stock} left.`);
+    const updated = one(
+      sql,
+      "update products set stock = stock - $1, updated_at = datetime('now') where shop_id = $2 and barcode = $3 and stock >= $1 returning stock",
+      [line.qty, shopId, line.barcode],
+    );
+    if (!updated) throw new Error(`${p.name} stock changed under another sale. Retry.`);
+    const price = Number(p.price_pence);
+    total += price * line.qty;
+    sold.push({ barcode: line.barcode, name: p.name, qty: line.qty, pricePence: price });
+    if (Number(updated.stock) <= 0) {
+      const open = one(
+        sql,
+        "select id from alerts where shop_id = $1 and barcode = $2 and dismissed = 0 limit 1",
+        [shopId, line.barcode],
+      );
+      if (!open) {
+        runOne(sql, "insert into alerts (shop_id, barcode, name) values ($1, $2, $3)", [
+          shopId,
+          line.barcode,
+          p.name,
+        ]);
+      }
+    }
+  }
+  if (method === "cash" && (cashReceived === undefined || cashReceived === null || cashReceived < total)) {
+    throw new Error("Cash received must be at least the sale total.");
+  }
+  const inserted = one(
+    sql,
+    "insert into sales (shop_id, user_id, total_pence, items, method) values ($1, $2, $3, $4, $5) returning id",
+    [shopId, userId, total, JSON.stringify(sold), method],
+  );
+  return { totalPence: total, id: Number(inserted?.id ?? 0), method };
+}
+
+function doVoid(sql, body) {
+  const shopId = body.shopId;
+  const sale = one(
+    sql,
+    "select id, items from sales where shop_id = $1 and voided = 0 order by id desc limit 1",
+    [shopId],
+  );
+  if (!sale) throw new Error("There is no sale to cancel.");
+  const claimed = one(
+    sql,
+    "update sales set voided = 1 where id = $1 and voided = 0 returning id",
+    [sale.id],
+  );
+  if (!claimed) return { ok: true, already: true };
+  const items = JSON.parse(sale.items);
+  for (const item of items) {
+    runOne(
+      sql,
+      "update products set stock = stock + $1, updated_at = datetime('now') where shop_id = $2 and barcode = $3",
+      [item.qty, shopId, item.barcode],
+    );
+  }
+  return { ok: true, already: false };
+}
+
+function doCreateShop(sql, body) {
+  const { id, name, joinCode, userId, starter } = body;
+  runOne(
+    sql,
+    "insert into shops (id, name, join_code, billing_status, payment_due_at) values ($1, $2, $3, 'trial', datetime('now', '+14 days'))",
+    [id, name, joinCode],
+  );
+  runOne(sql, "insert into memberships (user_id, shop_id, role) values ($1, $2, 'admin')", [
+    userId,
+    id,
+  ]);
+  for (const [barcode, pname, price, stock, category] of starter || []) {
+    runOne(
+      sql,
+      "insert into products (shop_id, barcode, name, price_pence, stock, category) values ($1, $2, $3, $4, $5, $6)",
+      [id, barcode, pname, price, stock, category],
+    );
+  }
+  return { ok: true, id };
+}
+
 export class TillSnapStore {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -115,16 +217,22 @@ export class TillSnapStore {
     try {
       const body = await request.json();
       const sql = this.ctx.storage.sql;
+      const op = body.op;
+
+      if (op === "checkout" || op === "void" || op === "createShop") {
+        const result = this.ctx.storage.transactionSync(() => {
+          if (op === "checkout") return doCheckout(sql, body);
+          if (op === "void") return doVoid(sql, body);
+          return doCreateShop(sql, body);
+        });
+        return Response.json({ result });
+      }
 
       if (Array.isArray(body.batch)) {
-        // Cloudflare Durable Object SQLite: atomic multi-statement via transactionSync.
-        // All SQL inside the callback is synchronous; throw aborts the transaction.
         const results = this.ctx.storage.transactionSync(() => {
           const out = [];
           for (const step of body.batch) {
-            const text = String(step.text ?? "");
-            const params = Array.isArray(step.params) ? step.params : [];
-            out.push(runOne(sql, text, params));
+            out.push(runOne(sql, String(step.text ?? ""), Array.isArray(step.params) ? step.params : []));
           }
           return out;
         });
