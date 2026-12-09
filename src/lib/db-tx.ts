@@ -12,7 +12,7 @@ function hasDatabaseUrl(): boolean {
 
 /**
  * Run a list of parameterized SQL statements as one atomic unit.
- * - Workers DO: POST { batch: [...] } → SQLite BEGIN/COMMIT/ROLLBACK
+ * - Workers DO: POST { op: 'batch', batch: [...] } → SQLite transactionSync
  * - Neon: single client BEGIN/COMMIT/ROLLBACK
  * - PGLite: pg.transaction
  */
@@ -84,7 +84,7 @@ export async function runBatch(steps: Step[]): Promise<Record<string, unknown>[]
   const res = await stub.fetch("https://store/sql", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-TillSnap-Store-Secret": secret },
-    body: JSON.stringify({ batch: steps }),
+    body: JSON.stringify({ op: "batch", batch: steps }),
   });
   const json = (await res.json()) as { results?: Record<string, unknown>[][]; error?: string };
   if (!res.ok) throw new Error(json.error || "Shop store transaction failed");
