@@ -44,7 +44,6 @@ import {
   GROK_ISSUER_DEFAULT,
   PREVIEW_ALLOWED_HOSTS,
   PREVIEW_CLIENT_ID,
-  PREVIEW_CLIENT_SECRET,
 } from "./preview";
 
 // Kick (and share) PGLite bootstrap as soon as the auth server module loads.
@@ -80,11 +79,10 @@ const authDisabled = env("VITE_AUTH_ENABLED") === "false";
 // Broker federation credentials are app-specific in production. The shared
 // preview client is only used by the isolated development preview.
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
-// The shared preview OAuth client is deliberately preview-only. Production
-// must use its own broker client credentials; email/password remains available
-// without enabling the shared preview client on a public app origin.
+// Broker federation credentials are app-specific in production and explicit
+// in local previews. Never bake an OAuth client secret into this public repo.
 const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? (!onWorkers ? PREVIEW_CLIENT_ID : undefined);
-const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? (!onWorkers ? PREVIEW_CLIENT_SECRET : undefined);
+const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET");
 
 /** True when real authentication is active (email/password or app OAuth). */
 export const authConfigured =
@@ -169,6 +167,17 @@ const grokOAuthPlugin =
 
 let authInstance: any;
 
+function resolveAuthSecret(): string {
+  const configured = env("BETTER_AUTH_SECRET");
+  if (configured && configured !== "tillsnap-set-BETTER_AUTH_SECRET") return configured;
+  if (onWorkers) {
+    throw new Error(
+      "BETTER_AUTH_SECRET must be set on the Worker. Refusing predictable fallback secret.",
+    );
+  }
+  return previewAuthSecret();
+}
+
 /** Resolve the request-bound Cloudflare D1 binding after the Worker wrapper has
  * installed its env object. The same isolate reuses the Better Auth instance. */
 export function getAuth() {
@@ -191,9 +200,7 @@ export function getAuth() {
   // globalThis so HMR doesn't invalidate PGLite-backed sessions (see above).
   // Workers forbid randomBytes during module startup, so a missing secret must
   // not mint one here. Set BETTER_AUTH_SECRET on the Worker.
-  secret:
-    env("BETTER_AUTH_SECRET") ??
-    (onWorkers ? "tillsnap-set-BETTER_AUTH_SECRET" : previewAuthSecret()),
+  secret: resolveAuthSecret(),
   database,
 
   // CSRF / origin validation for credentialed auth POSTs. Production accepts

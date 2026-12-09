@@ -19,7 +19,7 @@ import {
   startShopCheckout,
   confirmShopCheckout,
   startShopBillingPortal,
-  voidLastSale,
+  voidSale,
 } from "@/lib/shop.functions";
 
 type Shop = {
@@ -390,7 +390,10 @@ function Floor({ shop, bootError }: { shop: Shop; bootError: string }) {
               await load();
             }}
             onVoid={async () => {
-              await voidLastSale();
+              const recent = await listSales();
+              const target = (recent?.rows || []).find((s) => !s.voided);
+              if (!target) throw new Error("No sale to void.");
+              await voidSale({ data: { saleId: target.id } });
               await load();
             }}
             canVoid={shop.role === "admin"}

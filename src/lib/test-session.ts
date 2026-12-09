@@ -4,7 +4,8 @@ import { z } from "zod";
 export const signInTestAccount = createServerFn({ method: "POST" })
   .validator(z.object({ email: z.string(), password: z.string() }))
   .handler(async ({ data }) => {
-    const { matchTestAccount, writeTestCookie } = await import("./test-session.server");
+    const { matchTestAccount, writeTestCookie, testAuthAllowed } = await import("./test-session.server");
+    if (!testAuthAllowed()) return { ok: false as const };
     const account = matchTestAccount(data.email, data.password);
     if (!account) return { ok: false as const };
     writeTestCookie(account.id);
@@ -12,7 +13,8 @@ export const signInTestAccount = createServerFn({ method: "POST" })
   });
 
 export const readTestSession = createServerFn({ method: "GET" }).handler(async () => {
-  const { readTestCookie } = await import("./test-session.server");
+  const { readTestCookie, testAuthAllowed } = await import("./test-session.server");
+  if (!testAuthAllowed()) return null;
   const account = readTestCookie();
   if (!account) return null;
   return {

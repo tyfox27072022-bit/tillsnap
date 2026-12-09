@@ -17,6 +17,23 @@
       "migrations_dir": "./migrations/auth"
     }
   ],
+  "previews": {
+    "vars": {
+      "BETTER_AUTH_URL": "https://security-auth-hardening-2026-12-tillsnap.quinnlanfox20.workers.dev"
+    },
+    "d1_databases": [
+      {
+        "binding": "TILLSNAP_AUTH_DB",
+        "database_id": "3bbe41bd-3641-46f5-8702-3ba5c91dcca2",
+        "migrations_dir": "./migrations/auth"
+      }
+    ],
+    "durable_objects": {
+      "bindings": [
+        { "name": "TILLSNAP", "class_name": "TillSnapStore" }
+      ]
+    }
+  },
   "durable_objects": {
     "bindings": [{ "name": "TILLSNAP", "class_name": "TillSnapStore" }]
   },
