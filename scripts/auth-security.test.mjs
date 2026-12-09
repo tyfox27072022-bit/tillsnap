@@ -16,7 +16,8 @@ test("TillSnap production auth uses explicit origins and bounded credentials", a
   assert.match(source, /minPasswordLength: 12, maxPasswordLength: 128/);
   assert.match(source, /storage: "database"/);
   assert.match(source, /modelName: "rateLimit"/);
-  assert.match(source, /!onWorkers \? PREVIEW_CLIENT_SECRET : undefined/);
+  assert.doesNotMatch(source, /PREVIEW_CLIENT_SECRET/);
+  assert.match(source, /const grokClientSecret = env\("GROK_AUTH_CLIENT_SECRET"\);/);
   assert.match(login, /minLength=\{mode === "up" \? 12 : 8\}/);
 });
 
