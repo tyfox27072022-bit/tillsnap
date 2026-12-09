@@ -18,6 +18,9 @@
     }
   ],
   "previews": {
+    "vars": {
+      "BETTER_AUTH_URL": "https://security-auth-hardening-2026-12-tillsnap.quinnlanfox20.workers.dev"
+    },
     "d1_databases": [
       {
         "binding": "TILLSNAP_AUTH_DB",
