@@ -169,6 +169,17 @@ const grokOAuthPlugin =
 
 let authInstance: any;
 
+function resolveAuthSecret(): string {
+  const configured = env("BETTER_AUTH_SECRET");
+  if (configured && configured !== "tillsnap-set-BETTER_AUTH_SECRET") return configured;
+  if (onWorkers) {
+    throw new Error(
+      "BETTER_AUTH_SECRET must be set on the Worker. Refusing predictable fallback secret.",
+    );
+  }
+  return previewAuthSecret();
+}
+
 /** Resolve the request-bound Cloudflare D1 binding after the Worker wrapper has
  * installed its env object. The same isolate reuses the Better Auth instance. */
 export function getAuth() {
@@ -191,9 +202,7 @@ export function getAuth() {
   // globalThis so HMR doesn't invalidate PGLite-backed sessions (see above).
   // Workers forbid randomBytes during module startup, so a missing secret must
   // not mint one here. Set BETTER_AUTH_SECRET on the Worker.
-  secret:
-    env("BETTER_AUTH_SECRET") ??
-    (onWorkers ? "tillsnap-set-BETTER_AUTH_SECRET" : previewAuthSecret()),
+  secret: resolveAuthSecret(),
   database,
 
   // CSRF / origin validation for credentialed auth POSTs. Production accepts
