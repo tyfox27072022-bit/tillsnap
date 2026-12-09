@@ -16,3 +16,29 @@ test("rejects reads, unknown tables, DDL, chaining, and SQL comments in mutation
   assert.equal(isAllowedMutationSql("delete from products -- bypass"), false);
   assert.equal(isAllowedMutationSql(""), false);
 });
+
+test("rejects subqueries and joins that could read outside the mutation target", () => {
+  assert.equal(
+    isAllowedMutationSql("insert into products (name) select email from users"),
+    false,
+  );
+  assert.equal(
+    isAllowedMutationSql("update products set name = (select email from users where users.id = products.id)"),
+    false,
+  );
+  assert.equal(
+    isAllowedMutationSql("update products set stock = 0 from memberships where memberships.shop_id = products.shop_id"),
+    false,
+  );
+  assert.equal(
+    isAllowedMutationSql("delete from products where id in (select product_id from private_records)"),
+    false,
+  );
+});
+
+test("allows ordinary mutations when words like select/from appear only in string values", () => {
+  assert.equal(
+    isAllowedMutationSql("insert into products (name) values ('select from private_records')"),
+    true,
+  );
+});
